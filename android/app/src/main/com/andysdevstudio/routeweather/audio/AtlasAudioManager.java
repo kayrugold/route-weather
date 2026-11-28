@@ -67,7 +67,12 @@ public final class AtlasAudioManager {
     private final LinkedList<SpeechItem> queue = new LinkedList<>();
     private final List<String> fallbackEngines = new ArrayList<>();
 
+    private static final String PREFS_NAME = "route_weather_audio";
+    private static final String KEY_VOICE = "router_voice";
+
     private TextToSpeech tts;
+    private SherpaOfflineTtsEngine neuralTts;
+    private String selectedVoice = "ryan"; // "ryan" | "amy" | "system"
     private boolean ready;
     private boolean initializing;
     private SpeechItem activeItem;
@@ -84,6 +89,45 @@ public final class AtlasAudioManager {
     public AtlasAudioManager(Context context, Callbacks callbacks) {
         this.context = context.getApplicationContext();
         this.callbacks = callbacks;
+        String saved = this.context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_VOICE, "ryan");
+        this.selectedVoice = normalizeVoiceChoice(saved);
+        if (!"system".equals(this.selectedVoice)) {
+            this.neuralTts = new SherpaOfflineTtsEngine(this.context, this.selectedVoice);
+            this.neuralTts.warmUp();
+        }
+    }
+
+    private static String normalizeVoiceChoice(String voice) {
+        if ("amy".equalsIgnoreCase(voice)) return "amy";
+        if ("system".equalsIgnoreCase(voice)) return "system";
+        return "ryan";
+    }
+
+    public String getVoice() {
+        return selectedVoice;
+    }
+
+    public void setVoice(String voice) {
+        String next = normalizeVoiceChoice(voice);
+        mainHandler.post(() -> {
+            selectedVoice = next;
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_VOICE, next).apply();
+            if ("system".equals(next)) {
+                if (neuralTts != null) neuralTts.stop();
+            } else {
+                if (neuralTts == null) {
+                    neuralTts = new SherpaOfflineTtsEngine(context, next);
+                    neuralTts.warmUp();
+                } else {
+                    neuralTts.setVoice(next);
+                }
+            }
+        });
+    }
+
+    private boolean useNeuralVoice() {
+        return !"system".equals(selectedVoice) && neuralTts != null;
     }
 
     public void speak(String rawText, int priority, String dedupeKey, boolean interrupt, boolean pauseMedia) {
@@ -131,6 +175,10 @@ public final class AtlasAudioManager {
     public void shutdown() {
         mainHandler.post(() -> {
             stopOnMain(PRIORITY_EMERGENCY);
+            if (neuralTts != null) {
+                try { neuralTts.shutdown(); } catch (Exception ignored) {}
+                neuralTts = null;
+            }
             if (tts != null) {
                 try { tts.shutdown(); } catch (Exception ignored) {}
                 tts = null;
@@ -184,7 +232,7 @@ public final class AtlasAudioManager {
         }
         queue.add(insertAt, item);
 
-        if (!ready) {
+        if (!useNeuralVoice() && !ready) {
             if (!initializing) startEngine(null);
             return;
         }
@@ -196,7 +244,8 @@ public final class AtlasAudioManager {
         if (shouldPreempt) {
             activeItem = null;
             activeUtteranceId = null;
-            try { tts.stop(); } catch (Exception ignored) {}
+            if (neuralTts != null) neuralTts.stop();
+            if (tts != null) { try { tts.stop(); } catch (Exception ignored) {} }
             pumpQueue();
         } else if (activeItem == null) {
             pumpQueue();
@@ -211,6 +260,7 @@ public final class AtlasAudioManager {
         if (activeItem != null && activeItem.priority >= minPriority) {
             activeItem = null;
             activeUtteranceId = null;
+            if (neuralTts != null) neuralTts.stop();
             if (ready && tts != null) {
                 try { tts.stop(); } catch (Exception ignored) {}
             }
@@ -225,7 +275,8 @@ public final class AtlasAudioManager {
     }
 
     private void pumpQueue() {
-        if (!ready || tts == null || !callbacks.isResumed()) {
+        boolean neural = useNeuralVoice();
+        if ((!neural && (!ready || tts == null)) || !callbacks.isResumed()) {
             releaseFocusAndRestoreMedia();
             return;
         }
@@ -254,7 +305,6 @@ public final class AtlasAudioManager {
                 : AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build();
-        tts.setAudioAttributes(attributes);
 
         if (!ensureFocus(attributes, next.pauseMedia)) {
             Log.w(TAG, "Audio focus unavailable for priority " + next.priority);
@@ -274,6 +324,39 @@ public final class AtlasAudioManager {
         lastSpokenKey = next.dedupeKey;
         lastSpokenAt = SystemClock.elapsedRealtime();
 
+        if (neural) {
+            final String uttId = activeUtteranceId;
+            neuralTts.speak(uttId, next.text, attributes, new SherpaOfflineTtsEngine.Listener() {
+                @Override public void onStart(String id) {
+                    mainHandler.post(() -> {
+                        if (activeUtteranceId != null && activeUtteranceId.equals(id) && activeItem != null) {
+                            callbacks.onSpeechEvent("start", activeItem.priority, activeItem.dedupeKey);
+                        }
+                    });
+                }
+                @Override public void onDone(String id) {
+                    finishUtterance(id, "done");
+                }
+                @Override public void onError(String id, String reason) {
+                    Log.w(TAG, "Neural TTS fallback (" + reason + ") -> system TTS");
+                    mainHandler.post(() -> {
+                        if (activeUtteranceId == null || !activeUtteranceId.equals(id)) return;
+                        SpeechItem retry = activeItem;
+                        activeItem = null;
+                        activeUtteranceId = null;
+                        selectedVoice = "system";
+                        if (retry != null) {
+                            queue.addFirst(retry);
+                            if (!ready && !initializing) startEngine(null);
+                            else if (ready) pumpQueue();
+                        }
+                    });
+                }
+            });
+            return;
+        }
+
+        tts.setAudioAttributes(attributes);
         int res = tts.speak(next.text, TextToSpeech.QUEUE_FLUSH, null, activeUtteranceId);
         if (res != TextToSpeech.SUCCESS) {
             SpeechItem failed = activeItem;

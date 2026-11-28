@@ -752,6 +752,12 @@ public final class MainActivity extends Activity implements SensorEventListener 
                 if (audioManager != null) audioManager.stopFromPriority(minPriority);
             });
         }
+        @JavascriptInterface public String getRouterVoice() {
+            return audioManager != null ? audioManager.getVoice() : "ryan";
+        }
+        @JavascriptInterface public void setRouterVoice(String voice) {
+            if (audioManager != null) audioManager.setVoice(voice);
+        }
         @JavascriptInterface public void routerListenOnce(boolean withTone) {
             runOnUiThread(() -> {
                 if (voiceController == null) return;

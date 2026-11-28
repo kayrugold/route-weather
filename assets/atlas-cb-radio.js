@@ -2043,6 +2043,21 @@
       // Settings tab
       const bgMode = state.bgCallMode || 'queue';
       const pri = state.privatePriority === 'CMP' ? 'CMP' : 'FAM';
+      const hasNativeVoice = Boolean(window.isRouteWeatherAndroid && window.AndroidRoute?.getRouterVoice);
+      const curVoice = hasNativeVoice ? (window.AndroidRoute.getRouterVoice() || 'ryan') : 'system';
+      const voiceCardHtml = hasNativeVoice
+        ? `<div class="cb-card">
+            <h3>Router Voice (Offline Neural)</h3>
+            <div class="cb-row">
+              <select id="cbRouterVoiceSelect" style="flex:1 1 auto">
+                <option value="ryan" ${curVoice === 'ryan' ? 'selected' : ''}>Ryan (Male · Offline Neural)</option>
+                <option value="amy" ${curVoice === 'amy' ? 'selected' : ''}>Amy (Female · Offline Neural)</option>
+                <option value="system" ${curVoice === 'system' ? 'selected' : ''}>Device System Voice</option>
+              </select>
+              <button type="button" id="cbTestVoiceBtn">🔊 Test</button>
+            </div>
+          </div>`
+        : '';
       body.innerHTML = `
         <div class="cb-card">
           <label for="cbHandleInput">CB Handle</label>
@@ -2053,6 +2068,7 @@
           <label class="cb-toggle-row"><input type="checkbox" id="cbRogerChk" ${state.rogerBeep ? 'checked' : ''}> Subtle radio squelch &amp; roger beep</label>
           <label class="cb-toggle-row"><input type="checkbox" id="cbWxInterruptChk" ${state.wxInterrupt ? 'checked' : ''}> WX Auto-Interrupt &amp; Speak urgent alerts (off = Tone + Flash WX LED)</label>
         </div>
+        ${voiceCardHtml}
         <div class="cb-card">
           <h3>Background Calls (FAM / CMP)</h3>
           <select id="cbBgModeSelect">
@@ -2068,7 +2084,7 @@
         </div>
         <div class="cb-card">
           <h3>Hands-Free "Router" Voice Commands</h3>
-          <p class="cb-help">"Router, channel 19" · "Router, channel 22" · "Router, family channel" · "Router, company channel" · "Router, range 30 miles" · "Router, transmit" · "Router, say again"</p>
+          <p class="cb-help">"Router, channel 19" · "Router, family channel" · "Router, company channel" · "Router, report debris / stopped car / crash" · "Router, search YouTube for …" · "Router, transmit" · "Router, say again"</p>
         </div>
       `;
       if ($id('cbSaveHandleBtn')) {
@@ -2115,6 +2131,27 @@
           state.privatePriority = e.target.value === 'CMP' ? 'CMP' : 'FAM';
           saveState(state);
           toast(`Priority: ${state.privatePriority === 'CMP' ? 'CMP over FAM' : 'FAM over CMP'}`);
+        };
+      }
+      if ($id('cbRouterVoiceSelect')) {
+        $id('cbRouterVoiceSelect').onchange = e => {
+          const v = e.target.value;
+          window.AndroidRoute?.setRouterVoice?.(v);
+          window.syncRouterVoiceMenu?.();
+          const label = v === 'amy' ? 'Amy' : v === 'system' ? 'System' : 'Ryan';
+          toast(`Router voice: ${label}`);
+        };
+      }
+      if ($id('cbTestVoiceBtn')) {
+        $id('cbTestVoiceBtn').onclick = () => {
+          const v = $id('cbRouterVoiceSelect')?.value || 'ryan';
+          const name = v === 'amy' ? 'Amy' : v === 'system' ? 'System voice' : 'Ryan';
+          window.atlasAudio?.speak?.(`Router online with ${name}. Clear roads ahead on Interstate five.`, {
+            priority: window.atlasAudio.PRIORITY.VOICE_CMD,
+            key: 'voice-test:' + Date.now(),
+            interrupt: true,
+            pauseMedia: false,
+          });
         };
       }
     }

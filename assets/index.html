@@ -144,8 +144,38 @@ body.has-entertainment #routeChoicesBar{bottom:calc(var(--drive-strip-height, 74
 #caltransStateRoads {margin-left:6px}
 
 .clearance-pin span {display:grid;place-items:center;min-height:27px;background:#ffd977;color:#1b1406;border:2px solid #272015;border-radius:6px;box-shadow:0 1px 5px #0009;font-size:12px;font-weight:750;white-space:nowrap}
+.clearance-popup,.clearance-popup .leaflet-popup-content-wrapper,.clearance-popup .leaflet-popup-tip-container,.clearance-popup .leaflet-popup-content{pointer-events:none !important}
+.clearance-popup a,.clearance-popup button,.clearance-popup .leaflet-popup-close-button{pointer-events:auto !important}
 #clearanceNote {position:absolute;z-index:530;right:12px;bottom:92px;max-width:min(64%,340px);padding:5px 8px;border-radius:6px;background:#14120eee;color:#ffe4a2;font-size:11px;pointer-events:none}
-#clearanceNote[hidden],#tollNote[hidden] {display:none}
+#clearanceNote[hidden],#tollNote[hidden],#truckNetworkLegend[hidden] {display:none}
+#truckNetworkLegend{position:fixed;z-index:538;left:62px;bottom:calc(var(--drive-strip-height, 74px) + 12px);display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:6px 10px;border-radius:10px;background:rgba(13,19,26,.94);border:1px solid rgba(132,178,214,.48);color:#e4f0fa;font-size:11px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.5);pointer-events:auto;max-width:calc(100vw - 74px)}
+body.has-entertainment #truckNetworkLegend{bottom:calc(var(--drive-strip-height, 74px) + 60px)}
+#truckNetworkLegend .tn-swatch{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+#truckNetworkLegend .tn-bar{width:14px;height:4px;border-radius:2px;display:inline-block}
+#truckNetworkLegend .tn-btn{min-height:24px;padding:2px 8px;border-radius:999px;border:1px solid rgba(145,190,224,.55);background:rgba(30,68,104,.85);color:#eaf4fc;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+#truckNetworkLegend .tn-btn.active{background:#d97706;border-color:#fde68a;color:#0b1118}
+.tn-badge-pin{background:none;border:none;pointer-events:none !important}
+.tn-badge{display:inline-flex;align-items:center;padding:1px 5px;border-radius:6px;font-size:10px;font-weight:800;letter-spacing:.01em;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.75);border:1px solid rgba(10,15,22,.85);transform:translate(-50%,-50%);pointer-events:none}
+.tn-badge.kpra{background:#facc15;color:#111827}
+.tn-badge.restr{background:#ef4444;color:#fff}
+#truckRuleCard{position:fixed;z-index:900;left:62px;right:12px;bottom:calc(var(--drive-strip-height, 74px) + 54px);max-width:420px;padding:10px 12px;border-radius:12px;background:rgba(13,19,26,.97);border:1.5px solid rgba(132,178,214,.62);box-shadow:0 8px 24px rgba(0,0,0,.68);color:#eaf4fc;display:grid;gap:5px}
+#truckRuleCard[hidden]{display:none}
+body.has-entertainment #truckRuleCard{bottom:calc(var(--drive-strip-height, 74px) + 102px)}
+@media (max-width:760px){#truckRuleCard{left:10px;right:10px;max-width:none}}
+#truckRuleCard .trc-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#truckRuleCard .trc-close{min-width:30px;min-height:30px;padding:0;border-radius:8px;border:1px solid rgba(145,190,224,.4);background:rgba(32,48,64,.9);color:#eaf4fc;font-size:15px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.truck-rule-popup .trc-warn{font-size:11.5px;font-weight:700;padding:4px 8px;border-radius:7px;background:rgba(250,204,21,.14);border:1px solid rgba(250,204,21,.42);color:#fde68a}
+.truck-rule-popup .trc-warn.ok{background:rgba(34,197,94,.14);border-color:rgba(34,197,94,.42);color:#86efac}
+.truck-rule-popup .trc-warn.restr{background:rgba(239,68,68,.18);border-color:rgba(239,68,68,.55);color:#fca5a5}
+.truck-rule-popup .trc-strip{display:flex;gap:5px;overflow-x:auto;padding:2px 0 4px;max-width:255px;scrollbar-width:thin}
+.truck-rule-popup .trc-chip{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:2px 7px;border-radius:999px;border:1.5px solid rgba(145,190,224,.28);background:rgba(24,36,48,.92);color:#dcebf7;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.truck-rule-popup .trc-chip.active{border-color:#ffffff;background:rgba(44,74,104,.98);color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.45)}
+.truck-rule-popup .trc-dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:0 0 auto}
+body.has-truck-network #clearanceNote{display:none !important}
+.truck-rule-popup{display:grid;gap:4px;font-size:12.5px;color:#eaf4fc;min-width:190px}
+.truck-rule-badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;width:fit-content}
+.truck-rule-meta{font-size:11.5px;color:#b8d0e4;line-height:1.35}
+.truck-rule-comment{font-size:12px;color:#fde68a;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.35);border-radius:7px;padding:5px 7px;line-height:1.35}
 #tollNote {position:absolute;z-index:530;right:12px;bottom:126px;max-width:min(64%,340px);padding:5px 8px;border-radius:6px;background:#161121ed;color:#f4d4ff;font-size:11px;pointer-events:none}
 #clearanceNote[hidden]+#tollNote {bottom:92px}
 .clearance-controls {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
@@ -837,7 +867,7 @@ body.has-cb-radio {--map-controls-top:calc(62px + env(safe-area-inset-top))}
 <section id="wxTimeline" aria-label="Weather timeline" hidden>
 <div class="wx-row"><select id="wxMode" aria-label="Weather layer"><option value="local">Local forecast</option><option value="storm">Forecast radar</option></select><button id="wxLive">Live</button><button id="wxClose" aria-label="Close weather timeline">×</button></div>
 <div class="wx-row"><button id="wxPlay">▶ Play</button><button id="wxPrev" aria-label="Previous weather frame">‹</button><input id="wxSlider" type="range" min="0" max="0" value="0" aria-label="Weather forecast time"><button id="wxNext" aria-label="Next weather frame">›</button></div>
-<div id="wxTime" role="status"></div><small id="wxCoverage" hidden></small><div id="wxArea" hidden><span id="wxAreaSource"></span><strong id="wxAreaReading"></strong></div><div class="wx-row" id="wxHourly" hidden><span id="wxPointName"></span><button id="wxHourlyButton" type="button">Hourly forecast</button></div></section><main><section class="workspace"><div class="map-wrap"><div id="map" aria-label="Route and weather map"></div><div class="map-tools"><button id="routerMicBtn" type="button" aria-label="Voice command" title="Tap for voice command (Router)"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6"/></svg></button><button id="voiceDirections" type="button" aria-label="Spoken directions" aria-pressed="false" title="Enable spoken directions">Voice</button><button id="radar" aria-pressed="false">Radar</button><button id="openMapLayers" type="button" aria-expanded="false" aria-controls="mapLayers">Layers</button><button id="pinMode" aria-pressed="false">Drop pins</button><button id="follow" aria-pressed="false">Follow Me</button></div><button id="wxAlertBadge" type="button" aria-label="Active weather alerts" hidden>WX</button><div class="pin-options" id="pinOptions"><span id="pinHint">Tap map for start</span> <button id="pinStart" class="subtle">Start</button><button id="pinEnd" class="subtle">End</button></div><section id="mapLayers" aria-label="Map layers" hidden><button id="layerEmergencyAlerts" type="button" aria-pressed="true" class="active">Emergency alerts</button><button id="openRoadAhead" type="button" aria-pressed="false">Road ahead</button><button id="showTraffic" aria-pressed="false">Traffic</button><button id="openStateRoads" type="button" aria-controls="stateRoadPanel" aria-expanded="false" aria-label="State road maps">State road maps</button><button type="button" id="findTruckStops" aria-pressed="false">Truck stops</button><button type="button" id="showScales" aria-pressed="false">Weigh stations</button><button type="button" id="togglePlacesCategory" aria-expanded="false" aria-controls="offlinePoiSubmenu">Places &amp; services ▾</button><div id="offlinePoiSubmenu" hidden><button type="button" id="layerRestAreas" aria-pressed="false">Rest areas</button><button type="button" id="layerHospitals" aria-pressed="false">Hospitals</button><button type="button" id="layerPolice" aria-pressed="false">Police / Patrol</button><button type="button" id="layerRepair" aria-pressed="false">Auto &amp; truck repair</button></div><button type="button" id="menuClearances" data-action="clearances" aria-pressed="false">Low clearances</button><button type="button" id="menuFire-fires" data-action="fire-fires" aria-pressed="false">Reported fires</button><button id="layerHotspots" type="button" aria-pressed="false">Satellite hotspots</button><div class="layer-switch-row"><button id="openScanners" type="button" aria-pressed="false">Nearby scanners</button><button id="scannerSettings" class="layer-settings" type="button" aria-label="Nearby scanners settings" title="Nearby scanners settings">⚙</button></div><div class="layer-switch-row"><button id="openCrime" type="button" aria-pressed="false">Reported incidents</button><button id="crimeSettings" class="layer-settings" type="button" aria-label="Reported incidents settings and sources" title="Reported incidents settings and sources">⚙</button></div><div id="facilityStatus" role="status" hidden></div><div id="trafficNote" hidden><div id="trafficMessage" role="status"></div></div><div id="wildfireStatus" role="status" hidden></div></section><div id="trafficZoomHint" role="status" hidden>Zoom in to see traffic speeds.</div><aside id="stateRoadPanel" aria-labelledby="stateRoadTitle" hidden>
+<div id="wxTime" role="status"></div><small id="wxCoverage" hidden></small><div id="wxArea" hidden><span id="wxAreaSource"></span><strong id="wxAreaReading"></strong></div><div class="wx-row" id="wxHourly" hidden><span id="wxPointName"></span><button id="wxHourlyButton" type="button">Hourly forecast</button></div></section><main><section class="workspace"><div class="map-wrap"><div id="map" aria-label="Route and weather map"></div><div class="map-tools"><button id="routerMicBtn" type="button" aria-label="Voice command" title="Tap for voice command (Router)"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6"/></svg></button><button id="voiceDirections" type="button" aria-label="Spoken directions" aria-pressed="false" title="Enable spoken directions">Voice</button><button id="radar" aria-pressed="false">Radar</button><button id="openMapLayers" type="button" aria-expanded="false" aria-controls="mapLayers">Layers</button><button id="pinMode" aria-pressed="false">Drop pins</button><button id="follow" aria-pressed="false">Follow Me</button></div><button id="wxAlertBadge" type="button" aria-label="Active weather alerts" hidden>WX</button><div class="pin-options" id="pinOptions"><span id="pinHint">Tap map for start</span> <button id="pinStart" class="subtle">Start</button><button id="pinEnd" class="subtle">End</button></div><section id="mapLayers" aria-label="Map layers" hidden><button id="layerEmergencyAlerts" type="button" aria-pressed="true" class="active">Emergency alerts</button><button id="openRoadAhead" type="button" aria-pressed="false">Road ahead</button><button id="showTraffic" aria-pressed="false">Traffic</button><button id="openStateRoads" type="button" aria-controls="stateRoadPanel" aria-expanded="false" aria-label="State road maps">State road maps</button><button id="layerTruckNetwork" type="button" aria-pressed="false">Truck routes (CA)</button><button type="button" id="findTruckStops" aria-pressed="false">Truck stops</button><button type="button" id="showScales" aria-pressed="false">Weigh stations</button><button type="button" id="togglePlacesCategory" aria-expanded="false" aria-controls="offlinePoiSubmenu">Places &amp; services ▾</button><div id="offlinePoiSubmenu" hidden><button type="button" id="layerRestAreas" aria-pressed="false">Rest areas</button><button type="button" id="layerHospitals" aria-pressed="false">Hospitals</button><button type="button" id="layerPolice" aria-pressed="false">Police / Patrol</button><button type="button" id="layerRepair" aria-pressed="false">Auto &amp; truck repair</button></div><button type="button" id="menuClearances" data-action="clearances" aria-pressed="false">Low clearances</button><button type="button" id="menuFire-fires" data-action="fire-fires" aria-pressed="false">Reported fires</button><button id="layerHotspots" type="button" aria-pressed="false">Satellite hotspots</button><div class="layer-switch-row"><button id="openScanners" type="button" aria-pressed="false">Nearby scanners</button><button id="scannerSettings" class="layer-settings" type="button" aria-label="Nearby scanners settings" title="Nearby scanners settings">⚙</button></div><div class="layer-switch-row"><button id="openCrime" type="button" aria-pressed="false">Reported incidents</button><button id="crimeSettings" class="layer-settings" type="button" aria-label="Reported incidents settings and sources" title="Reported incidents settings and sources">⚙</button></div><div id="facilityStatus" role="status" hidden></div><div id="trafficNote" hidden><div id="trafficMessage" role="status"></div></div><div id="wildfireStatus" role="status" hidden></div></section><div id="trafficZoomHint" role="status" hidden>Zoom in to see traffic speeds.</div><aside id="stateRoadPanel" aria-labelledby="stateRoadTitle" hidden>
 <div class="panel-head"><h2 id="stateRoadTitle">State road maps</h2><button id="closeStateRoads" type="button" aria-label="Close state road maps">×</button></div>
 
 <input id="stateRoadSearch" type="search" aria-label="Find a state or road map" placeholder="Search state or map name">
@@ -857,7 +887,7 @@ body.has-cb-radio {--map-controls-top:calc(62px + env(safe-area-inset-top))}
 <li><a href="https://dot.ca.gov/programs/traffic-operations/legal-truck-access/height" target="_blank" rel="noopener noreferrer">Caltrans low clearances ↗</a></li>
 <li><a href="https://www.oregon.gov/odot/mct/pages/oregon-route-maps.aspx" target="_blank" rel="noopener noreferrer">ODOT truck route maps ↗</a></li>
 </ul></details><div id="stateRoadList" aria-live="polite"></div>
-<p class="help"><a href="https://highways.fhwa.dot.gov/traffic-info" target="_blank" rel="noopener noreferrer">FHWA road-condition directory</a></p></aside><div id="clearanceNote" role="status" hidden></div><div id="tollNote" role="status" hidden></div><div id="gisOverlayNote" role="status" hidden></div><div id="activeOverlayBar" hidden></div><div id="wxAlertBanner" role="alert" aria-live="assertive" hidden><div class="wx-alert-copy"><strong id="wxAlertTitle"></strong><span id="wxAlertDetail"></span></div><div class="wx-alert-actions"><button type="button" id="wxAlertViewBtn">Show Area</button><button type="button" id="wxAlertDismissBtn" aria-label="Dismiss weather alert">×</button></div></div><div id="routerToast" role="status" aria-live="polite" hidden></div><div id="routeChoicesBar" hidden></div><div id="webYtPanel" role="region" aria-label="Browser YouTube player" hidden><form class="web-yt-bar" id="webYtForm"><input id="webYtInput" type="text" placeholder="Search YouTube or paste a link…" autocomplete="off"><button type="submit">Search</button></form><div id="webYtResults" class="web-yt-results" hidden></div><div id="webYtFrameWrap" class="web-yt-frame-wrap"><iframe id="webYtFrame" title="YouTube player" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen hidden></iframe><div id="webYtEmpty" class="web-yt-empty"><div>Search YouTube above or paste any YouTube video/playlist link to watch right here.</div></div></div></div><div id="entertainmentBar" role="region" aria-label="Entertainment bar" hidden><button type="button" id="ytPrevBtn" aria-label="Previous video">⏮</button><button type="button" id="ytTogglePlay" aria-label="Play or pause">▶</button><button type="button" id="ytNextBtn" aria-label="Next video">⏭</button><span id="ytTitle">YouTube</span><button type="button" id="ytBrowseBtn" aria-label="Toggle YouTube browse or video-only view" title="Browse / Video view">🔍</button><button type="button" id="ytExpandBtn" aria-label="Show or hide YouTube video" aria-expanded="false">▲</button></div><button class="map-menu" id="openMenu" aria-label="Open menu"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div class="map-zoom"><button id="centerGps" aria-label="Center and follow GPS"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg></button><button id="zoomIn" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 12h16"/></svg></button><button id="zoomOut" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16"/></svg></button></div><div id="hudStatus" class="hud-status" role="status"><button id="hideStatus" aria-label="Dismiss status">×</button><span id="hudText"></span></div></section><footer class="drive-strip" aria-label="Route summary"><button id="driveMetric" type="button" aria-label="Compass unavailable. Tap to show speed"><div class="drive-metric-reading" id="driveHeadingReading"><small>Compass</small><strong id="driveHeading"><span id="driveCompass" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><path d="M12 4l4 12-4-2-4 2z"/></svg></span><span id="driveCourse">—</span></strong></div><div class="drive-metric-reading" id="driveSpeedReading" hidden><small>SPEED</small><strong id="driveSpeed">— <span>MPH</span></strong></div><div class="drive-metric-reading" id="driveAltitudeReading" hidden><small id="driveAltitudeLabel">Altitude</small><strong id="driveAltitude">—</strong></div><div class="drive-metric-reading" id="driveGradeReading" hidden><small>Grade</small><strong id="driveGrade">—</strong></div></button><button class="drive-route" id="driveRoute"><strong id="driveName">Plan your drive</strong><small id="driveEtaCompact" hidden></small></button><div class="drive-trailing"><button id="toggleDrivePanel" type="button" class="drive-distance" aria-controls="driveWeather" aria-expanded="false"><small>DST</small><strong id="driveDistance">—</strong></button></div><span class="route-weather drive-detail" id="driveWeather"></span></footer></main><dialog id="menuDialog"><div class="surface-head"><div class="menu-heading"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h9a4 4 0 0 0 0-8H8a4 4 0 0 1 0-8h7M19 8v4"/></svg> ROUTE WEATHER</div><button data-close="menuDialog" aria-label="Close menu"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button></div><div class="menu-grid"><button class="menu-item" data-action="plan" ><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h9a4 4 0 0 0 0-8H8a4 4 0 0 1 0-8h7M19 8v4"/></svg></span><span>Plan Trip</span></button><button class="menu-item clear-route" data-action="clear-route" id="menuClearRoute"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></span><span>Clear route</span></button><button class="menu-item" data-action="weather" id="menuWeatherPoints" aria-pressed="true"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16H5a4 4 0 1 1 1-8 6 6 0 0 1 11-1 4.5 4.5 0 0 1 1 9h-2M9 18l-1 3m6-3-1 3"/></svg></span><span>Weather Points</span></button><button class="menu-item" data-action="roads" id="menuRoads" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 3 21m13-18 5 18M12 3v4m0 3v4m0 3v4"/></svg></span><span><span id="menuRoadName">State roads</span><small id="menuRoadState" style="display:block"></small></span></button><button class="menu-item" data-action="theme" id="menuTheme"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10Z"/><path d="m18 2 .5 2.5L21 5l-2.5.5L18 8l-.5-2.5L15 5l2.5-.5Z"/></svg></span><span>Day / Night</span></button><button class="menu-item" data-action="status-console" id="menuStatusConsole" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></span><span>Status Console</span></button><button class="menu-item" data-action="entertainment" id="menuEntertainment" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m10 9 5 3-5 3V9Z"/></svg></span><span>Entertainment</span></button><button class="menu-item" data-action="router-handsfree" id="menuRouterHandsFree" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6"/></svg></span><span>Hands-Free "Router"</span></button><button class="menu-item" data-action="cb-radio" id="menuCbRadio" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M8 8V4m8 4V6M8 14h4m4 0h.01M8 17h8"/></svg></span><span>CB Radio</span></button><button class="menu-item" data-action="wx-interrupt" id="menuWxInterrupt" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M4.9 6.9l2.1 2.1m10 10 2.1 2.1M3 12h3m12 0h3M6.9 19.1 9 17m6-10 2.1-2.1"/><circle cx="12" cy="12" r="4"/></svg></span><span>WX Auto-Interrupt</span></button><button class="menu-item" data-action="gps" id="menuGps" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg></span><span id="gpsMenuLabel">Follow Me</span></button><button class="menu-item" data-action="pins" ><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 10c0 6-7 11-7 11S5 16 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2"/></svg></span><span>Drop Pins</span></button></div><div class="menu-footer"><button type="button" id="openOfflineMaps">Offline maps & routing</button><button type="button" id="downloadOfflineMap">Download route map</button><button type="button" id="useDownloadedMap" aria-pressed="false" disabled>Downloaded map</button><button type="button" id="trafficSettings">Traffic setup</button><button id="about"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-11v1"/></svg>About & sources</button></div></dialog><dialog id="tripDialog" aria-labelledby="tripPlannerTitle"><div class="surface-head"><button class="planner-back" type="button" data-close="tripDialog" aria-label="Back to map"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><h2 id="tripPlannerTitle">Plan your drive</h2><button id="routeVia" type="button" aria-pressed="false">Tap road for waypoint</button></div><div class="surface-body"><form id="planner" novalidate><div class="planner-fields"><section><div class="planner-start"><label for="start">Start</label><button type="button" id="locate" class="subtle">Use GPS</button></div><input id="start" placeholder="Address or town" value="Anderson, CA" required><label for="end">Destination</label><div class="destination-input"><input id="end" placeholder="Address, town, or business" required><button id="destinationMic" type="button" aria-label="Speak destination" title="Speak destination" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6"/></svg></button></div><section class="planner-recents" id="plannerRecents" hidden><h3>Recent destinations</h3><ul id="recentDestinations"></ul></section><p class="sheet-note">Route uses standard driving roads. Check truck restrictions separately.</p></section><section><label for="departureMode">Departure</label><select id="departureMode"><option value="now">Leave now</option><option value="scheduled">Choose date & time</option></select><div id="departureFields" style="display:none;margin-top:10px"><label for="departure">Departure · your device time</label><input id="departure" type="datetime-local"></div><details id="advanced" open><summary class="advanced-label">Via point & stops</summary><label for="via">Via · optional town or address</label><input id="via" placeholder="e.g. Mount Shasta, CA"><div id="routeWaypoints"></div><label for="breaks" style="margin-top:10px">Total stops · minutes</label><input id="breaks" type="number" min="0" max="1440" value="0"></details></section><div id="tripSummary"></div><button id="editRoute" class="subtle" style="display:none">Edit route / departure</button></div><div class="planner-submit"><div id="routeStatus" class="status" role="status"></div><button class="primary" id="plan" type="submit">Calculate route</button></div></form></div></dialog><dialog id="roadsDialog"><div class="surface-head"><h2 id="activeRoadTitle">State roads</h2><button data-close="roadsDialog" aria-label="Close road controls"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button></div><div class="surface-body"><div class="panel-head"><button id="roadSettingsToggle" class="subtle">Road controls ▾</button><a id="activeRoadSource" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener" style="font-size:12px">QuickMap ↗</a></div><div id="roadSettings"><button id="loadRoads" type="button">Refresh road feed</button><button id="caltransStateRoads" type="button">State road maps</button><label style="margin-top:12px"><input type="checkbox" id="nearRoute" style="width:auto;min-height:auto"> Within 10 miles of route, when planned</label><div id="roadStatus" class="help" role="status">Road conditions have not been loaded.</div></div><p class="help">Choose which reports to show for this state.</p><label style="margin-top:14px"><input type="checkbox" id="showRoadMarkers" style="width:auto;min-height:auto"> Show road markers on map</label><div id="roadFilters" class="road-filters" aria-label="Road layers"></div><button id="viewRoadList" class="primary">View road conditions</button></div></dialog><dialog id="weatherDialog"><div class="surface-head"><h2 id="weatherTitle">Weather along your route</h2><button data-close="weatherDialog" aria-label="Close forecasts"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button></div><div class="weather-content"><nav class="tabs" aria-label="Information"><button data-tab="route" class="active">Along route</button><button data-tab="hourly">Hourly</button><button data-tab="daily">7 days</button><button data-tab="roads">Chain controls & closures</button><button data-tab="directions">Directions</button></nav><div id="panel"></div></div></dialog><dialog id="aboutDialog"><div class="panel-head"><h2>Your weather companion</h2><button id="closeAbout">Close</button></div><p>Route Weather by <a href="https://andysdevstudio.pages.dev" target="_blank" rel="noopener noreferrer">Andy's Dev Studio</a> combines route forecasts, NOAA radar, and Caltrans feeds used by QuickMap. Address search and routing are powered by TomTom. Live traffic availability depends on service capacity.</p><p><b>Map libraries:</b> <a href="https://leafletjs.com/" target="_blank" rel="noopener noreferrer">Leaflet</a> (<a href="/licenses/leaflet.txt" target="_blank" rel="noopener noreferrer">license</a>), <a href="https://github.com/Raruto/leaflet-rotate" target="_blank" rel="noopener noreferrer">Leaflet Rotate</a> (<a href="/licenses/leaflet-rotate.txt" target="_blank" rel="noopener noreferrer">GPLv3</a>), and Mapbox <a href="/licenses/vector-tile.txt" target="_blank" rel="noopener noreferrer">vector-tile</a>, <a href="/licenses/pbf.txt" target="_blank" rel="noopener noreferrer">pbf</a> and <a href="/licenses/point-geometry.txt" target="_blank" rel="noopener noreferrer">point-geometry</a>. Copyright and license notices are included with this app.</p><p><b>Route Weather 0.32</b> (<a href="https://github.com/kayrugold/route-weather/tree/v0.21" target="_blank" rel="noopener noreferrer">v0.21 GPLv3 source code</a>, <a href="https://github.com/kayrugold/route-weather/archive/refs/tags/v0.21.zip" target="_blank" rel="noopener noreferrer">v0.21 source archive</a>) · NWS route forecasts, NOAA HRRR precipitation via Iowa State IEM, Caltrans road layers, NIFC fire and satellite feeds, and state road links from the FHWA directory.</p><p><b>Planning:</b> add a destination, optional waypoints, departure, and total stop time. Forecast points use estimated arrival times. Stop time is spread proportionally along the route. Routing uses TomTom's standard driving profile and does not check truck restrictions or road closures.</p><p><b>GPS:</b> follow shows your live location. Turn on Voice below Layers to hear directions along the planned route while the app is open. Use a truck navigation app for truck restrictions.</p><p><b>Conditions:</b> wind, gusts, visibility and precipitation are model forecasts. Icing labels are temperature/precipitation estimates, not pavement measurements. Radar shows recent observed precipitation, not a forecast. Roads are filtered by proximity, so nearby roads can appear too.</p><p><b>Privacy:</b> your trip is stored on this browser. Coordinates and address searches are sent to the data providers to retrieve results. Location is requested on startup to center your blue dot, and when you use GPS features. <a href="https://route-weather.andy-596.workers.dev/route-weather-privacy.html" target="_blank" rel="noopener noreferrer">Privacy policy</a>.</p><p><b>Sources:</b> Official National Weather Service forecast grids, NOAA/NWS, Caltrans CWWP2, OpenStreetMap, and TomTom for address search and routing. Availability depends on those free services. Maps and live updates require internet; the last trip forecast is saved locally.</p><button id="clearTrip" style="margin-top:15px">Clear saved trip</button></dialog><dialog id="trafficDialog" aria-labelledby="trafficTitle"><div class="sheet-head"><h2 id="trafficTitle">Live traffic</h2><button data-close="trafficDialog" aria-label="Close traffic setup">Close</button></div><section class="traffic-legend" aria-labelledby="trafficLegendTitle"><h3 id="trafficLegendTitle">Traffic color key</h3><div id="trafficColors"><span>Free-flowing</span><span>Slower</span><span>Heavy</span><span>Stop and go</span></div></section><form id="trafficForm"><p>Route Weather can show live traffic from TomTom. You can optionally use your own TomTom key instead of the shared traffic allowance.</p><p>For a personal key with a domain allowlist, allow <strong id="trafficDomain"></strong>.</p><p><a href="https://developer.tomtom.com/" target="_blank" rel="noopener noreferrer">Get a free TomTom API key</a></p><label for="trafficKey">TomTom API key</label><input id="trafficKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="128"><p class="help">The key is saved in this browser. Traffic tiles use your TomTom account’s allowance. Roads without a color have no traffic reading.</p><p id="trafficSetupMessage" role="status"></p><div class="traffic-form-actions"><button class="primary" type="submit">Show traffic</button><button id="forgetTrafficKey" type="button" hidden>Remove key</button></div></form></dialog><dialog id="offlineMapsDialog" aria-labelledby="offlineMapsTitle"><div class="sheet-head"><h2 id="offlineMapsTitle">Offline maps & routing</h2><button data-close="offlineMapsDialog" aria-label="Close offline maps">Close</button></div><div id="offlineSummary" class="offline-summary">Checking offline map storage…</div><label for="offlineModeSelect">Navigation provider mode</label><select id="offlineModeSelect"><option value="auto">Auto (Online TomTom + Offline fallback)</option><option value="offline">Offline Only (Downloaded Maps)</option><option value="online">Online Only (TomTom)</option></select><label for="offlineProfileSelect">Offline vehicle routing profile</label><select id="offlineProfileSelect"><option value="car">Passenger Car</option><option value="truck">Commercial Truck (Advisory — OSM data)</option></select><div id="offlineTruckWarning" class="offline-warn" hidden><strong>Advisory Truck Routing:</strong> Uses community-mapped OpenStreetMap data. Bridge clearances, weight limits, and truck bans may be incomplete — always obey posted signs.</div><h3>Installed packages</h3><div id="offlineInstalledList"></div><div style="display:flex;gap:8px;margin-top:10px"><button type="button" id="offlineReloadBtn">Reload device maps</button></div><h3 style="margin-top:16px">Downloadable packages (Cloudflare R2)</h3><label for="offlineManifestUrl">Catalog manifest URL</label><input id="offlineManifestUrl" type="url" autocomplete="off" spellcheck="false"><div style="display:flex;gap:8px;align-items:center"><button type="button" id="offlineCheckCatalogBtn" class="primary">Check catalog</button><small id="offlineCatalogStatus" class="help" style="margin:0"></small></div><div id="offlineCatalogList" style="margin-top:8px"></div><p class="help" style="margin-top:14px">Map data © OpenStreetMap contributors (ODbL) · Schema © OpenMapTiles · Offline routing powered by BRouter (MIT).</p></dialog><dialog id="dotEmbedDialog" aria-labelledby="dotEmbedTitle"><div class="dot-embed-head"><h2 id="dotEmbedTitle">Official DOT map</h2><div style="display:flex;gap:8px;align-items:center"><a id="dotEmbedExternal" href="#" style="font-size:12px;color:#8bd3ff">Open in browser ↗</a><button type="button" id="closeDotEmbed">Close</button></div></div><div class="dot-embed-bar"><span id="dotEmbedNote">Official state DOT traveler portal.</span></div><iframe id="dotEmbedFrame" title="Official DOT portal" allow="geolocation"></iframe></dialog><dialog id="gpsDialog"><div class="panel-head"><h2>Location access</h2><button id="closeGpsHelp" aria-label="Close location help">Close</button></div><p id="gpsReason"></p><button id="openAndroidLocationSettings" type="button">Open app settings</button><button id="retryGps" class="primary">Try location again</button></dialog><script src="/leaflet.js"></script><script src="/leaflet-rotate.js" integrity="sha384-MtIdllebpZyms2pw9K3YJl8BEqrKNQCdSFAySjeglab6z2PkeFdF4Lb9cDsnxQuG" crossorigin="anonymous"></script><script src="/location.js"></script><script src="/offline.js"></script><script src="/offline-ui.js"></script><script src="/tiles.js"></script><script>
+<p class="help"><a href="https://highways.fhwa.dot.gov/traffic-info" target="_blank" rel="noopener noreferrer">FHWA road-condition directory</a></p></aside><div id="clearanceNote" role="status" hidden></div><div id="tollNote" role="status" hidden></div><div id="gisOverlayNote" role="status" hidden></div><div id="activeOverlayBar" hidden></div><div id="truckRuleCard" role="region" aria-label="Truck route details" hidden></div><div id="truckNetworkLegend" role="status" hidden><span class="tn-swatch"><i class="tn-bar" style="background:#22c55e"></i>STAA</span><span class="tn-swatch"><i class="tn-bar" style="background:#38bdf8"></i>Terminal</span><span class="tn-swatch"><i class="tn-bar" style="background:#c084fc"></i>CA Legal 40'</span><span class="tn-swatch"><i class="tn-bar" style="background:#facc15"></i>KPRA Adv</span><span class="tn-swatch"><i class="tn-bar" style="background:#ef4444"></i>Restricted</span><button type="button" id="tnClearanceToggle" class="tn-btn">Low Bridges</button><span id="truckNetworkStatus" style="color:#9fc0d8;font-weight:500"></span></div><div id="wxAlertBanner" role="alert" aria-live="assertive" hidden><div class="wx-alert-copy"><strong id="wxAlertTitle"></strong><span id="wxAlertDetail"></span></div><div class="wx-alert-actions"><button type="button" id="wxAlertViewBtn">Show Area</button><button type="button" id="wxAlertDismissBtn" aria-label="Dismiss weather alert">×</button></div></div><div id="routerToast" role="status" aria-live="polite" hidden></div><div id="routeChoicesBar" hidden></div><div id="webYtPanel" role="region" aria-label="Browser YouTube player" hidden><form class="web-yt-bar" id="webYtForm"><input id="webYtInput" type="text" placeholder="Search YouTube or paste a link…" autocomplete="off"><button type="submit">Search</button></form><div id="webYtResults" class="web-yt-results" hidden></div><div id="webYtFrameWrap" class="web-yt-frame-wrap"><iframe id="webYtFrame" title="YouTube player" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen hidden></iframe><div id="webYtEmpty" class="web-yt-empty"><div>Search YouTube above or paste any YouTube video/playlist link to watch right here.</div></div></div></div><div id="entertainmentBar" role="region" aria-label="Entertainment bar" hidden><button type="button" id="ytPrevBtn" aria-label="Previous video">⏮</button><button type="button" id="ytTogglePlay" aria-label="Play or pause">▶</button><button type="button" id="ytNextBtn" aria-label="Next video">⏭</button><span id="ytTitle">YouTube</span><button type="button" id="ytBrowseBtn" aria-label="Toggle YouTube browse or video-only view" title="Browse / Video view">🔍</button><button type="button" id="ytExpandBtn" aria-label="Show or hide YouTube video" aria-expanded="false">▲</button></div><button class="map-menu" id="openMenu" aria-label="Open menu"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div class="map-zoom"><button id="centerGps" aria-label="Center and follow GPS"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg></button><button id="zoomIn" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 12h16"/></svg></button><button id="zoomOut" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16"/></svg></button></div><div id="hudStatus" class="hud-status" role="status"><button id="hideStatus" aria-label="Dismiss status">×</button><span id="hudText"></span></div></section><footer class="drive-strip" aria-label="Route summary"><button id="driveMetric" type="button" aria-label="Compass unavailable. Tap to show speed"><div class="drive-metric-reading" id="driveHeadingReading"><small>Compass</small><strong id="driveHeading"><span id="driveCompass" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><path d="M12 4l4 12-4-2-4 2z"/></svg></span><span id="driveCourse">—</span></strong></div><div class="drive-metric-reading" id="driveSpeedReading" hidden><small>SPEED</small><strong id="driveSpeed">— <span>MPH</span></strong></div><div class="drive-metric-reading" id="driveAltitudeReading" hidden><small id="driveAltitudeLabel">Altitude</small><strong id="driveAltitude">—</strong></div><div class="drive-metric-reading" id="driveGradeReading" hidden><small>Grade</small><strong id="driveGrade">—</strong></div></button><button class="drive-route" id="driveRoute"><strong id="driveName">Plan your drive</strong><small id="driveEtaCompact" hidden></small></button><div class="drive-trailing"><button id="toggleDrivePanel" type="button" class="drive-distance" aria-controls="driveWeather" aria-expanded="false"><small>DST</small><strong id="driveDistance">—</strong></button></div><span class="route-weather drive-detail" id="driveWeather"></span></footer></main><dialog id="menuDialog"><div class="surface-head"><div class="menu-heading"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h9a4 4 0 0 0 0-8H8a4 4 0 0 1 0-8h7M19 8v4"/></svg> ROUTE WEATHER</div><button data-close="menuDialog" aria-label="Close menu"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button></div><div class="menu-grid"><button class="menu-item" data-action="plan" ><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h9a4 4 0 0 0 0-8H8a4 4 0 0 1 0-8h7M19 8v4"/></svg></span><span>Plan Trip</span></button><button class="menu-item clear-route" data-action="clear-route" id="menuClearRoute"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></span><span>Clear route</span></button><button class="menu-item" data-action="weather" id="menuWeatherPoints" aria-pressed="true"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16H5a4 4 0 1 1 1-8 6 6 0 0 1 11-1 4.5 4.5 0 0 1 1 9h-2M9 18l-1 3m6-3-1 3"/></svg></span><span>Weather Points</span></button><button class="menu-item" data-action="roads" id="menuRoads" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 3 21m13-18 5 18M12 3v4m0 3v4m0 3v4"/></svg></span><span><span id="menuRoadName">State roads</span><small id="menuRoadState" style="display:block"></small></span></button><button class="menu-item" data-action="theme" id="menuTheme"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10Z"/><path d="m18 2 .5 2.5L21 5l-2.5.5L18 8l-.5-2.5L15 5l2.5-.5Z"/></svg></span><span>Day / Night</span></button><button class="menu-item" data-action="status-console" id="menuStatusConsole" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></span><span>Status Console</span></button><button class="menu-item" data-action="entertainment" id="menuEntertainment" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m10 9 5 3-5 3V9Z"/></svg></span><span>Entertainment</span></button><button class="menu-item" data-action="router-handsfree" id="menuRouterHandsFree" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6"/></svg></span><span>Hands-Free "Router"</span></button><button class="menu-item" data-action="cb-radio" id="menuCbRadio" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M8 8V4m8 4V6M8 14h4m4 0h.01M8 17h8"/></svg></span><span>CB Radio</span></button><button class="menu-item" data-action="wx-interrupt" id="menuWxInterrupt" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M4.9 6.9l2.1 2.1m10 10 2.1 2.1M3 12h3m12 0h3M6.9 19.1 9 17m6-10 2.1-2.1"/><circle cx="12" cy="12" r="4"/></svg></span><span>WX Auto-Interrupt</span></button><button class="menu-item" data-action="router-voice" id="menuRouterVoice" hidden><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/></svg></span><span id="menuRouterVoiceLabel">Voice: Ryan</span></button><button class="menu-item" data-action="gps" id="menuGps" aria-pressed="false"><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg></span><span id="gpsMenuLabel">Follow Me</span></button><button class="menu-item" data-action="pins" ><span class="menu-circle"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 10c0 6-7 11-7 11S5 16 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2"/></svg></span><span>Drop Pins</span></button></div><div class="menu-footer"><button type="button" id="openOfflineMaps">Offline maps & routing</button><button type="button" id="downloadOfflineMap">Download route map</button><button type="button" id="useDownloadedMap" aria-pressed="false" disabled>Downloaded map</button><button type="button" id="trafficSettings">Traffic setup</button><button id="about"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-11v1"/></svg>About & sources</button></div></dialog><dialog id="tripDialog" aria-labelledby="tripPlannerTitle"><div class="surface-head"><button class="planner-back" type="button" data-close="tripDialog" aria-label="Back to map"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><h2 id="tripPlannerTitle">Plan your drive</h2><button id="routeVia" type="button" aria-pressed="false">Tap road for waypoint</button></div><div class="surface-body"><form id="planner" novalidate><div class="planner-fields"><section><div class="planner-start"><label for="start">Start</label><button type="button" id="locate" class="subtle">Use GPS</button></div><input id="start" placeholder="Address or town" value="Anderson, CA" required><label for="end">Destination</label><div class="destination-input"><input id="end" placeholder="Address, town, or business" required><button id="destinationMic" type="button" aria-label="Speak destination" title="Speak destination" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6"/></svg></button></div><section class="planner-recents" id="plannerRecents" hidden><h3>Recent destinations</h3><ul id="recentDestinations"></ul></section><p class="sheet-note">Route uses standard driving roads. Check truck restrictions separately.</p></section><section><label for="departureMode">Departure</label><select id="departureMode"><option value="now">Leave now</option><option value="scheduled">Choose date & time</option></select><div id="departureFields" style="display:none;margin-top:10px"><label for="departure">Departure · your device time</label><input id="departure" type="datetime-local"></div><details id="advanced" open><summary class="advanced-label">Via point & stops</summary><label for="via">Via · optional town or address</label><input id="via" placeholder="e.g. Mount Shasta, CA"><div id="routeWaypoints"></div><label for="breaks" style="margin-top:10px">Total stops · minutes</label><input id="breaks" type="number" min="0" max="1440" value="0"></details></section><div id="tripSummary"></div><button id="editRoute" class="subtle" style="display:none">Edit route / departure</button></div><div class="planner-submit"><div id="routeStatus" class="status" role="status"></div><button class="primary" id="plan" type="submit">Calculate route</button></div></form></div></dialog><dialog id="roadsDialog"><div class="surface-head"><h2 id="activeRoadTitle">State roads</h2><button data-close="roadsDialog" aria-label="Close road controls"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button></div><div class="surface-body"><div class="panel-head"><button id="roadSettingsToggle" class="subtle">Road controls ▾</button><a id="activeRoadSource" href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener" style="font-size:12px">QuickMap ↗</a></div><div id="roadSettings"><button id="loadRoads" type="button">Refresh road feed</button><button id="caltransStateRoads" type="button">State road maps</button><label style="margin-top:12px"><input type="checkbox" id="nearRoute" style="width:auto;min-height:auto"> Within 10 miles of route, when planned</label><div id="roadStatus" class="help" role="status">Road conditions have not been loaded.</div></div><p class="help">Choose which reports to show for this state.</p><label style="margin-top:14px"><input type="checkbox" id="showRoadMarkers" style="width:auto;min-height:auto"> Show road markers on map</label><div id="roadFilters" class="road-filters" aria-label="Road layers"></div><button id="viewRoadList" class="primary">View road conditions</button></div></dialog><dialog id="weatherDialog"><div class="surface-head"><h2 id="weatherTitle">Weather along your route</h2><button data-close="weatherDialog" aria-label="Close forecasts"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M19 5 5 19"/></svg></button></div><div class="weather-content"><nav class="tabs" aria-label="Information"><button data-tab="route" class="active">Along route</button><button data-tab="hourly">Hourly</button><button data-tab="daily">7 days</button><button data-tab="roads">Chain controls & closures</button><button data-tab="directions">Directions</button></nav><div id="panel"></div></div></dialog><dialog id="aboutDialog"><div class="panel-head"><h2>Your weather companion</h2><button id="closeAbout">Close</button></div><p>Route Weather by <a href="https://andysdevstudio.pages.dev" target="_blank" rel="noopener noreferrer">Andy's Dev Studio</a> combines route forecasts, NOAA radar, and Caltrans feeds used by QuickMap. Address search and routing are powered by TomTom. Live traffic availability depends on service capacity.</p><p><b>Map libraries:</b> <a href="https://leafletjs.com/" target="_blank" rel="noopener noreferrer">Leaflet</a> (<a href="/licenses/leaflet.txt" target="_blank" rel="noopener noreferrer">license</a>), <a href="https://github.com/Raruto/leaflet-rotate" target="_blank" rel="noopener noreferrer">Leaflet Rotate</a> (<a href="/licenses/leaflet-rotate.txt" target="_blank" rel="noopener noreferrer">GPLv3</a>), and Mapbox <a href="/licenses/vector-tile.txt" target="_blank" rel="noopener noreferrer">vector-tile</a>, <a href="/licenses/pbf.txt" target="_blank" rel="noopener noreferrer">pbf</a> and <a href="/licenses/point-geometry.txt" target="_blank" rel="noopener noreferrer">point-geometry</a>. Copyright and license notices are included with this app.</p><p><b>Route Weather 0.32</b> (<a href="https://github.com/kayrugold/route-weather/tree/v0.21" target="_blank" rel="noopener noreferrer">v0.21 GPLv3 source code</a>, <a href="https://github.com/kayrugold/route-weather/archive/refs/tags/v0.21.zip" target="_blank" rel="noopener noreferrer">v0.21 source archive</a>) · NWS route forecasts, NOAA HRRR precipitation via Iowa State IEM, Caltrans road layers, NIFC fire and satellite feeds, and state road links from the FHWA directory.</p><p><b>Planning:</b> add a destination, optional waypoints, departure, and total stop time. Forecast points use estimated arrival times. Stop time is spread proportionally along the route. Routing uses TomTom's standard driving profile and does not check truck restrictions or road closures.</p><p><b>GPS:</b> follow shows your live location. Turn on Voice below Layers to hear directions along the planned route while the app is open. Use a truck navigation app for truck restrictions.</p><p><b>Conditions:</b> wind, gusts, visibility and precipitation are model forecasts. Icing labels are temperature/precipitation estimates, not pavement measurements. Radar shows recent observed precipitation, not a forecast. Roads are filtered by proximity, so nearby roads can appear too.</p><p><b>Privacy:</b> your trip is stored on this browser. Coordinates and address searches are sent to the data providers to retrieve results. Location is requested on startup to center your blue dot, and when you use GPS features. <a href="https://route-weather.andy-596.workers.dev/route-weather-privacy.html" target="_blank" rel="noopener noreferrer">Privacy policy</a>.</p><p><b>Sources:</b> Official National Weather Service forecast grids, NOAA/NWS, Caltrans CWWP2, OpenStreetMap, and TomTom for address search and routing. Availability depends on those free services. Maps and live updates require internet; the last trip forecast is saved locally.</p><button id="clearTrip" style="margin-top:15px">Clear saved trip</button></dialog><dialog id="trafficDialog" aria-labelledby="trafficTitle"><div class="sheet-head"><h2 id="trafficTitle">Live traffic</h2><button data-close="trafficDialog" aria-label="Close traffic setup">Close</button></div><section class="traffic-legend" aria-labelledby="trafficLegendTitle"><h3 id="trafficLegendTitle">Traffic color key</h3><div id="trafficColors"><span>Free-flowing</span><span>Slower</span><span>Heavy</span><span>Stop and go</span></div></section><form id="trafficForm"><p>Route Weather can show live traffic from TomTom. You can optionally use your own TomTom key instead of the shared traffic allowance.</p><p>For a personal key with a domain allowlist, allow <strong id="trafficDomain"></strong>.</p><p><a href="https://developer.tomtom.com/" target="_blank" rel="noopener noreferrer">Get a free TomTom API key</a></p><label for="trafficKey">TomTom API key</label><input id="trafficKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="128"><p class="help">The key is saved in this browser. Traffic tiles use your TomTom account’s allowance. Roads without a color have no traffic reading.</p><p id="trafficSetupMessage" role="status"></p><div class="traffic-form-actions"><button class="primary" type="submit">Show traffic</button><button id="forgetTrafficKey" type="button" hidden>Remove key</button></div></form></dialog><dialog id="offlineMapsDialog" aria-labelledby="offlineMapsTitle"><div class="sheet-head"><h2 id="offlineMapsTitle">Offline maps & routing</h2><button data-close="offlineMapsDialog" aria-label="Close offline maps">Close</button></div><div id="offlineSummary" class="offline-summary">Checking offline map storage…</div><label for="offlineModeSelect">Navigation provider mode</label><select id="offlineModeSelect"><option value="auto">Auto (Online TomTom + Offline fallback)</option><option value="offline">Offline Only (Downloaded Maps)</option><option value="online">Online Only (TomTom)</option></select><label for="offlineProfileSelect">Offline vehicle routing profile</label><select id="offlineProfileSelect"><option value="car">Passenger Car</option><option value="truck">Commercial Truck (Advisory — OSM data)</option></select><div id="offlineTruckWarning" class="offline-warn" hidden><strong>Advisory Truck Routing:</strong> Uses community-mapped OpenStreetMap data. Bridge clearances, weight limits, and truck bans may be incomplete — always obey posted signs.</div><h3>Installed packages</h3><div id="offlineInstalledList"></div><div style="display:flex;gap:8px;margin-top:10px"><button type="button" id="offlineReloadBtn">Reload device maps</button></div><h3 style="margin-top:16px">Downloadable packages (Cloudflare R2)</h3><label for="offlineManifestUrl">Catalog manifest URL</label><input id="offlineManifestUrl" type="url" autocomplete="off" spellcheck="false"><div style="display:flex;gap:8px;align-items:center"><button type="button" id="offlineCheckCatalogBtn" class="primary">Check catalog</button><small id="offlineCatalogStatus" class="help" style="margin:0"></small></div><div id="offlineCatalogList" style="margin-top:8px"></div><p class="help" style="margin-top:14px">Map data © OpenStreetMap contributors (ODbL) · Schema © OpenMapTiles · Offline routing powered by BRouter (MIT).</p></dialog><dialog id="dotEmbedDialog" aria-labelledby="dotEmbedTitle"><div class="dot-embed-head"><h2 id="dotEmbedTitle">Official DOT map</h2><div style="display:flex;gap:8px;align-items:center"><a id="dotEmbedExternal" href="#" style="font-size:12px;color:#8bd3ff">Open in browser ↗</a><button type="button" id="closeDotEmbed">Close</button></div></div><div class="dot-embed-bar"><span id="dotEmbedNote">Official state DOT traveler portal.</span></div><iframe id="dotEmbedFrame" title="Official DOT portal" allow="geolocation"></iframe></dialog><dialog id="gpsDialog"><div class="panel-head"><h2>Location access</h2><button id="closeGpsHelp" aria-label="Close location help">Close</button></div><p id="gpsReason"></p><button id="openAndroidLocationSettings" type="button">Open app settings</button><button id="retryGps" class="primary">Try location again</button></dialog><script src="/leaflet.js"></script><script src="/leaflet-rotate.js" integrity="sha384-MtIdllebpZyms2pw9K3YJl8BEqrKNQCdSFAySjeglab6z2PkeFdF4Lb9cDsnxQuG" crossorigin="anonymous"></script><script src="/location.js"></script><script src="/offline.js"></script><script src="/offline-ui.js"></script><script src="/tiles.js"></script><script>
 'use strict';
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),fmt=(v,d=0)=>v==null?'—':Number(v).toFixed(d),time=t=>new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}),date=t=>new Date(t).toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'});
 let map,routeLayer,weatherLayer,roadsLayer,radarLayer,trip=null,selected=0,tab='route',roadData=[],roadFailures=[],roadFetched=null,pins={},pinTarget='start',pinning=false,watch=null,gpsMarker=null,planning=false,routeRevision=0;
@@ -2688,6 +2718,7 @@ function bindMapTools(){
     if(pinning)return;
     const altIdx=pickAlternateRoute(e.containerPoint);
     if(altIdx>=0){selectRouteAlternative(altIdx);return}
+    if(window.pickTruckNetworkAt?.(e.containerPoint))return;
     if(!window.pickRoadAhead?.(e.containerPoint)&&!roadDisplay.handleClick(e.containerPoint)&&!stateRoadPopup?.isOpen()&&map.getZoom()>=5){
       previewWaypoint(e.latlng);
     }
@@ -3447,6 +3478,34 @@ function clearancePopup(point){
     (source.guideUrl?'<br><a href="'+esc(source.guideUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(source.guideLabel)+' ↗</a>':'')+'</p>';
 }
 
+function showClearanceCard(group){
+  const card=$('truckRuleCard');
+  if(!card||!group?.length)return;
+  if(truckHighlightLayer&&map?.hasLayer(truckHighlightLayer))truckHighlightLayer.clearLayers();
+  const first=group[0];
+  const label=group.length===1?clearanceHeight(first.inches):`${group.length} Low Clearances`;
+  const itemsHtml=group.slice(0,6).map(pt=>{
+    const src=clearanceData.sources[pt.source];
+    const h=Number.isInteger(pt.inches)?clearanceHeight(pt.inches):'Advisory';
+    return `<div style="padding:5px 0;border-top:1px solid rgba(132,178,214,.2)">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <strong style="font-size:12.5px">${esc(pt.title)}</strong>
+        <span class="truck-rule-badge" style="background:#facc15;color:#111827">${esc(h)}</span>
+      </div>
+      ${pt.road?`<div class="truck-rule-meta">Road beneath: ${esc(pt.road)}</div>`:''}
+      ${pt.details?`<div class="truck-rule-meta">${esc(pt.details)}</div>`:''}
+      <div class="truck-rule-meta"><a href="${esc(pt.url||src.url)}" target="_blank" rel="noopener noreferrer" style="color:#7cc4ff">${esc(src.label)} ↗</a></div>
+    </div>`;
+  }).join('');
+  card.innerHTML=`<div class="trc-head">
+      <strong>Low Clearance · ${esc(label)}</strong>
+      <button type="button" class="trc-close" id="trcCloseBtn" aria-label="Close">×</button>
+    </div>
+    <div style="max-height:190px;overflow-y:auto">${itemsHtml}${group.length>6?'<div class="truck-rule-meta">Zoom in for more locations.</div>':''}</div>`;
+  card.hidden=false;
+  const closeBtn=$('trcCloseBtn');
+  if(closeBtn)closeBtn.onclick=closeTruckRuleCard;
+}
 function drawClearances(){
   if(!clearancesVisible||!clearanceData||!map)return;
   const bounds=map.getBounds(),groups=new Map();
@@ -3467,8 +3526,12 @@ function drawClearances(){
       title,alt:title,zIndexOffset:220,
       icon:L.divIcon({className:'clearance-pin',html:'<span>'+esc(label)+'</span>',iconSize:[50,29]})
     }).addTo(clearanceLayer);
-    marker.bindPopup(group.slice(0,10).map(clearancePopup).join('<hr>')+
-      (group.length>10?'<p>Zoom in for more locations.</p>':''),{maxHeight:260});
+    marker.on('click',e=>{
+      L.DomEvent.stopPropagation(e);
+      openStateRoadPopup([point.lat,point.lon],
+        group.slice(0,10).map(clearancePopup).join('<hr>')+
+        (group.length>10?'<p>Zoom in for more locations.</p>':''));
+    });
   }
   const name=activeClearanceState?stateRoadData?.directory[activeClearanceState]?.name:'';
   $('clearanceNote').textContent=(name?name+' · ':'')+(groups.size?'Reported low clearances · verify posted signs':'No mapped clearance locations in view · coverage varies');
@@ -4906,7 +4969,7 @@ $('hideStatus').onclick=()=>setStatusConsole(false);
 $('showRoadMarkers').onchange=()=>setRoadOverlay(roadFilterState,$('showRoadMarkers').checked);
 $('viewRoadList').onclick=()=>openWeather('roads');
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
-document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>{const a=b.dataset.action;if(a==='search'||a==='plan')openPlanner(a==='search');else if(a==='clear-route')clearRoute();else if(a==='weather'){closeSurfaces();toggleWeatherPoints()}else if(a==='roads'){closeSurfaces();if(activeStateRoad)setRoadOverlay(activeStateRoad,!roadOverlayEnabled);else showStateRoads()}else if(a==='state-roads')showStateRoads();else if(a==='clearances'){closeSurfaces();setClearances(!clearancesVisible,activeClearanceState)}else if(a==='tolls'){closeSurfaces();setTollRoads(!tollsVisible,activeTollState)}else if(a.startsWith('fire-')){closeSurfaces();toggleWildfireLayer(a.slice(5))}else if(a==='theme')setTheme(!document.body.classList.contains('day-mode'));else if(a==='status-console'){setStatusConsole(!statusConsoleEnabled);closeSurfaces()}else if(a==='entertainment'){setEntertainmentBar(!entertainmentEnabled);closeSurfaces()}else if(a==='router-handsfree'){toggleRouterHandsFree();closeSurfaces()}else if(a==='cb-radio'){atlasCbCtrl?.toggle();closeSurfaces()}else if(a==='wx-interrupt'){if(atlasCbCtrl){const next=atlasCbCtrl.setWxInterrupt(!atlasCbCtrl.isWxInterruptEnabled());showRouterToast(next?'WX Alerts: Interrupt & Speak':'WX Alerts: Tone + Flash LED Only')}closeSurfaces()}else if(a==='radar'){closeSurfaces();$('radar').click()}else if(a==='gps'){closeSurfaces();$('follow').click()}else if(a==='pins'){closeSurfaces();$('pinMode').click();status('Tap the map to set your start, then your destination. Plan Trip builds the route.')}});
+document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>{const a=b.dataset.action;if(a==='search'||a==='plan')openPlanner(a==='search');else if(a==='clear-route')clearRoute();else if(a==='weather'){closeSurfaces();toggleWeatherPoints()}else if(a==='roads'){closeSurfaces();if(activeStateRoad)setRoadOverlay(activeStateRoad,!roadOverlayEnabled);else showStateRoads()}else if(a==='state-roads')showStateRoads();else if(a==='clearances'){closeSurfaces();setClearances(!clearancesVisible,activeClearanceState)}else if(a==='tolls'){closeSurfaces();setTollRoads(!tollsVisible,activeTollState)}else if(a.startsWith('fire-')){closeSurfaces();toggleWildfireLayer(a.slice(5))}else if(a==='theme')setTheme(!document.body.classList.contains('day-mode'));else if(a==='status-console'){setStatusConsole(!statusConsoleEnabled);closeSurfaces()}else if(a==='entertainment'){setEntertainmentBar(!entertainmentEnabled);closeSurfaces()}else if(a==='router-handsfree'){toggleRouterHandsFree();closeSurfaces()}else if(a==='cb-radio'){atlasCbCtrl?.toggle();closeSurfaces()}else if(a==='wx-interrupt'){if(atlasCbCtrl){const next=atlasCbCtrl.setWxInterrupt(!atlasCbCtrl.isWxInterruptEnabled());showRouterToast(next?'WX Alerts: Interrupt & Speak':'WX Alerts: Tone + Flash LED Only')}closeSurfaces()}else if(a==='router-voice'){cycleRouterVoice();closeSurfaces()}else if(a==='radar'){closeSurfaces();$('radar').click()}else if(a==='gps'){closeSurfaces();$('follow').click()}else if(a==='pins'){closeSurfaces();$('pinMode').click();status('Tap the map to set your start, then your destination. Plan Trip builds the route.')}});
 renderStatusConsole();
 const entertainmentKey='route-weather-entertainment';
 let entertainmentEnabled=false,entertainmentExpanded=false,entertainmentBrowse=false;
@@ -5136,6 +5199,377 @@ function syncWxInterruptMenu(enabled){
   btn.classList.toggle('enabled',Boolean(enabled));
   btn.setAttribute('aria-pressed',String(Boolean(enabled)));
 }
+function syncRouterVoiceMenu(){
+  const btn=$('menuRouterVoice'),lbl=$('menuRouterVoiceLabel');
+  if(!btn)return;
+  const supported=Boolean(window.isRouteWeatherAndroid&&window.AndroidRoute?.getRouterVoice);
+  btn.hidden=!supported;
+  if(!supported)return;
+  const v=window.AndroidRoute.getRouterVoice()||'ryan';
+  const name=v==='amy'?'Amy':v==='system'?'System':'Ryan';
+  if(lbl)lbl.textContent='Voice: '+name;
+}
+window.syncRouterVoiceMenu=syncRouterVoiceMenu;
+function cycleRouterVoice(){
+  if(!window.isRouteWeatherAndroid||!window.AndroidRoute?.setRouterVoice)return;
+  const order=['ryan','amy','system'];
+  const cur=window.AndroidRoute.getRouterVoice()||'ryan';
+  const next=order[(order.indexOf(cur)+1)%order.length];
+  window.AndroidRoute.setRouterVoice(next);
+  syncRouterVoiceMenu();
+  const name=next==='amy'?'Amy':next==='system'?'System voice':'Ryan';
+  showRouterToast('Router voice: '+name);
+  window.atlasAudio?.speak?.(`Router voice set to ${name}.`,{
+    priority:window.atlasAudio.PRIORITY.VOICE_CMD,
+    key:'voice-switch:'+Date.now(),
+    interrupt:true,
+    pauseMedia:false,
+  });
+}
+syncRouterVoiceMenu();
+let truckNetworkOn=false,truckNetworkLayer=null,truckHitLayer=null,truckLabelLayer=null,truckHighlightLayer=null,truckNetworkAbort=null,truckNetworkTimer=null,truckAutoClearances=false,truckNetworkFeatures=[],truckActiveFeat=null;
+function truckSeverityRank(p={}){
+  const info=classifyTruckSegment(p);
+  if(info.kind==='restr')return 0;
+  if(info.kind==='kpra'){
+    const raw=String(p.KPRA||'').trim();
+    const n=raw.startsWith('<')?29:Number(raw)||35;
+    return 10+n;
+  }
+  if(info.kind==='legal')return 60;
+  if(info.kind==='ta')return 80;
+  if(info.kind==='nn')return 90;
+  return 100;
+}
+function truckChipLabel(p={}){
+  const info=classifyTruckSegment(p);
+  const kpra=String(p.KPRA||'').trim();
+  if(info.kind==='restr')return kpra?`⚠ ${kpra}'`:'⚠ Restricted';
+  if(info.kind==='kpra')return kpra?`${kpra}' KPRA`:'KPRA Adv';
+  if(info.kind==='legal')return `${kpra||40}' CA`;
+  if(info.kind==='ta')return 'Terminal';
+  if(info.kind==='nn')return 'STAA';
+  return 'Highway';
+}
+function distPointToSegPx(px,py,ax,ay,bx,by){
+  const dx=bx-ax,dy=by-ay,len2=dx*dx+dy*dy;
+  const t=len2?Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/len2)):0;
+  return Math.hypot(px-(ax+t*dx),py-(ay+t*dy));
+}
+function pickTruckNetworkAt(containerPoint,maxPx=30){
+  if(!truckNetworkOn||!map||!truckNetworkFeatures.length||!containerPoint)return false;
+  const px=containerPoint.x,py=containerPoint.y;
+  let bestFeat=null,bestDist=maxPx;
+  for(const feat of truckNetworkFeatures){
+    const g=feat?.geometry;
+    if(!g)continue;
+    const lines=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[];
+    for(const line of lines){
+      if(!Array.isArray(line)||line.length<2)continue;
+      let prev=map.latLngToContainerPoint([line[0][1],line[0][0]]);
+      for(let i=1;i<line.length;i++){
+        const cur=map.latLngToContainerPoint([line[i][1],line[i][0]]);
+        const d=distPointToSegPx(px,py,prev.x,prev.y,cur.x,cur.y);
+        if(d<bestDist){bestDist=d;bestFeat=feat;}
+        prev=cur;
+      }
+    }
+  }
+  if(!bestFeat)return false;
+  showTruckRuleCard(bestFeat,map.containerPointToLatLng(containerPoint));
+  return true;
+}
+window.pickTruckNetworkAt=pickTruckNetworkAt;
+function classifyTruckSegment(p={}){
+  const desig=String(p.DESIG||'').trim().toUpperCase();
+  const kpra=String(p.KPRA||'').trim();
+  const restrType=String(p.RESTR_TYPE||'').trim();
+  const spRestr=String(p.SP_RESTR||'').trim().toUpperCase();
+  const hasRestr=Boolean((spRestr&&spRestr!=='N'&&spRestr!=='0')||(restrType&&restrType!=='0'));
+  if(hasRestr){
+    return {
+      kind:'restr',color:'#ef4444',dash:'9,5',weight:4.5,
+      shortLabel:kpra?`⚠ ${kpra}'`:'⚠',
+      badge:'Special Restriction'+(kpra?` · ${kpra}' KPRA`:''),
+      desigName:desig==='NN'?'STAA National Network':desig==='TA'?'STAA Terminal Access':desig==='CL'?'California Legal':desig==='A'?'CA Legal Advisory':'State Route',
+    };
+  }
+  if(desig==='NN')return {kind:'nn',color:'#22c55e',dash:null,weight:4,shortLabel:'',badge:'STAA National Network (53\' OK)',desigName:'National Network'};
+  if(desig==='TA')return {kind:'ta',color:'#38bdf8',dash:null,weight:4,shortLabel:'',badge:'STAA Terminal Access (53\' OK)',desigName:'Terminal Access'};
+  if(desig==='CL')return {kind:'legal',color:'#c084fc',dash:null,weight:4,shortLabel:'',badge:`65' CA Legal (${kpra||40}' max KPRA)`,desigName:'California Legal'};
+  if(desig==='A')return {kind:'kpra',color:'#facc15',dash:null,weight:4.5,shortLabel:kpra?`${kpra}'`:'KPRA',badge:`CA Legal Advisory (${kpra||'KPRA'}' KPRA)`,desigName:'CA Legal Advisory'};
+  return {kind:'other',color:'#94a3b8',dash:null,weight:3,shortLabel:'',badge:'State Highway',desigName:'State Route'};
+}
+function featureMidpointLatLng(geom){
+  if(!geom)return null;
+  let line=null;
+  if(geom.type==='LineString'&&Array.isArray(geom.coordinates)&&geom.coordinates.length){
+    line=geom.coordinates;
+  }else if(geom.type==='MultiLineString'&&Array.isArray(geom.coordinates)&&geom.coordinates.length){
+    line=geom.coordinates.reduce((best,cur)=>cur.length>(best?.length||0)?cur:best,geom.coordinates[0]);
+  }
+  if(!line||!line.length)return null;
+  const pt=line[Math.floor(line.length/2)];
+  return Array.isArray(pt)&&pt.length>=2&&Number.isFinite(pt[0])&&Number.isFinite(pt[1])?[pt[1],pt[0]]:null;
+}
+function closeTruckRuleCard(){
+  closeStateRoadPopup();
+  if(truckHighlightLayer&&map?.hasLayer(truckHighlightLayer))truckHighlightLayer.clearLayers();
+}
+function showTruckRuleCard(feature,tapLatLng){
+  if(!map||!feature)return;
+  const p=feature.properties||{};
+  const info=classifyTruckSegment(p);
+  const rtRaw=String(p.RT||'').trim();
+  const rt=rtRaw?`Route ${esc(rtRaw)}`:'California Highway';
+
+  // Gather all visible segments of this same highway so the driver gets the WHOLE corridor at once
+  const corridor=(rtRaw
+    ? truckNetworkFeatures.filter(f=>String(f?.properties?.RT||'').trim()===rtRaw)
+    : [feature]
+  ).slice().sort((a,b)=>{
+    const ca=String(a?.properties?.CNY||''),cb=String(b?.properties?.CNY||'');
+    if(ca!==cb)return ca.localeCompare(cb);
+    return Number(a?.properties?.BEG_PM||0)-Number(b?.properties?.BEG_PM||0);
+  });
+  const activeIdx=Math.max(0,corridor.findIndex(f=>f===feature||(f?.properties?.OBJECTID!=null&&f.properties.OBJECTID===p.OBJECTID)));
+  const activeFeat=corridor[activeIdx]||feature;
+
+  let tightest=activeFeat;
+  let tightRank=truckSeverityRank(activeFeat.properties);
+  for(const seg of corridor){
+    const r=truckSeverityRank(seg.properties);
+    if(r<tightRank){tightRank=r;tightest=seg;}
+  }
+  const tightInfo=classifyTruckSegment(tightest.properties);
+  const counties=[...new Set(corridor.map(f=>String(f?.properties?.CNY||'').trim()).filter(Boolean))].join(' / ');
+  const loc=[counties,p.DT?`D${esc(p.DT)}`:''].filter(Boolean).join(' · ');
+
+  let warnHtml='';
+  if(corridor.length>1){
+    if(tightInfo.kind==='restr'){
+      warnHtml=`<div class="trc-warn restr">⚠ Tightest on ${rt} in view: ${esc(tightInfo.badge)}</div>`;
+    }else if(tightInfo.kind==='kpra'||tightInfo.kind==='legal'){
+      warnHtml=`<div class="trc-warn">⚠ Tightest on ${rt} in view: ${esc(tightInfo.badge)}</div>`;
+    }else{
+      warnHtml=`<div class="trc-warn ok">✓ All ${corridor.length} visible stretches of ${rt} are STAA 53' OK</div>`;
+    }
+  }
+
+  const stripHtml=corridor.length>1
+    ? `<div class="trc-strip">${corridor.map((seg,i)=>{
+        const sp=seg.properties||{};
+        const si=classifyTruckSegment(sp);
+        const cnyTag=counties.includes('/')&&sp.CNY?` (${esc(sp.CNY)})`:'';
+        return `<button type="button" class="trc-chip${i===activeIdx?' active':''}" data-seg-idx="${i}"><i class="trc-dot" style="background:${si.color}"></i>${esc(truckChipLabel(sp))}${cnyTag}</button>`;
+      }).join('')}</div>`
+    : '';
+
+  const span=[p.BEGIN_LOCA,p.END_LOCATI].map(v=>String(v||'').trim()).filter(Boolean).join(' → ');
+  const pm=(p.BEG_PM!=null||p.END_PM!=null)?`PM ${esc(p.BEG_PM??'')}–${esc(p.END_PM??'')}`:'';
+  const comment=String(p.COMMENT||'').trim();
+  const restrCode=String(p.RESTR_TYPE||'').trim();
+  const restrMap={'1':'Weight / axle restriction','2':'Length / KPRA restriction','3':'Trucks prohibited / restricted','5':'Special highway restriction','6':'Strict KPRA / narrow roadway'};
+  const restrNote=restrCode?(restrMap[restrCode]||`Restriction code ${restrCode}`)+' — verify posted signs.':'';
+  const badgeTextColor=info.kind==='kpra'?'#111827':'#fff';
+
+  const root=document.createElement('div');
+  root.className='truck-rule-popup';
+  root.innerHTML=`<strong>${rt}${loc?` <small style="font-weight:500;color:#9fc0d8">(${loc})</small>`:''}</strong>
+    ${warnHtml}
+    ${stripHtml}
+    <span class="truck-rule-badge" style="background:${info.color};color:${badgeTextColor}">${esc(info.badge)}</span>
+    ${span?`<div class="truck-rule-meta">${esc(span)}${pm?' · '+pm:''}</div>`:(pm?`<div class="truck-rule-meta">${pm}</div>`:'')}
+    ${comment?`<div class="truck-rule-comment">${esc(comment)}</div>`:''}
+    ${restrNote&&!comment?`<div class="truck-rule-comment">${esc(restrNote)}</div>`:''}`;
+
+  const anchor=tapLatLng||featureMidpointLatLng(activeFeat.geometry)||map.getCenter();
+  root.querySelectorAll('.trc-chip').forEach(btn=>{
+    btn.onclick=ev=>{
+      ev.stopPropagation();
+      const idx=Number(btn.dataset.segIdx);
+      if(corridor[idx])showTruckRuleCard(corridor[idx],featureMidpointLatLng(corridor[idx].geometry)||anchor);
+    };
+  });
+
+  openStateRoadPopup(anchor,root);
+  if(stateRoadPopup){
+    stateRoadPopup.once('remove',()=>{
+      if(truckHighlightLayer&&map?.hasLayer(truckHighlightLayer))truckHighlightLayer.clearLayers();
+    });
+  }
+
+  // Highlight the active segment brightly in white (plus subtle glow on the rest of the corridor)
+  truckActiveFeat=activeFeat;
+  if(map&&activeFeat.geometry){
+    const paneParent=map.getPane('overlayPane')?.parentNode;
+    if(!map.getPane('truckNetworkPane')){
+      const pane=map.createPane('truckNetworkPane',paneParent);
+      pane.style.zIndex='405';
+    }
+    if(!truckHighlightLayer){
+      truckHighlightLayer=L.geoJSON(null,{
+        pane:'truckNetworkPane',
+        interactive:false,
+        style:f=>f===truckActiveFeat?{color:'#ffffff',weight:7.5,opacity:0.95}:{color:'#ffffff',weight:5.5,opacity:0.28},
+      }).addTo(map);
+    }else{
+      truckHighlightLayer.clearLayers();
+      if(!map.hasLayer(truckHighlightLayer))truckHighlightLayer.addTo(map);
+    }
+    for(const seg of corridor){
+      if(seg!==activeFeat)truckHighlightLayer.addData(seg);
+    }
+    truckHighlightLayer.addData(activeFeat);
+  }
+}
+async function refreshTruckNetwork(){
+  if(!truckNetworkOn||!map)return;
+  const st=$('truckNetworkStatus');
+  if(map.getZoom()<6){
+    truckNetworkLayer?.clearLayers();
+    truckHitLayer?.clearLayers();
+    truckLabelLayer?.clearLayers();
+    if(st)st.textContent='· Zoom in';
+    return;
+  }
+  const b=map.getBounds();
+  const bbox=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].map(v=>v.toFixed(4)).join(',');
+  truckNetworkAbort?.abort();
+  const ctrl=truckNetworkAbort=new AbortController();
+  if(st)st.textContent='· Loading…';
+  try{
+    const res=await fetch(`/api/truck-network?bbox=${encodeURIComponent(bbox)}&zoom=${Math.round(map.getZoom())}`,{signal:ctrl.signal});
+    if(!res.ok)throw Error('Caltrans GIS unavailable');
+    const data=await res.json();
+    if(truckNetworkAbort!==ctrl||!truckNetworkOn)return;
+    // IMPORTANT: Attach custom panes inside overlayPane's parent (leaflet-rotate-pane) so
+    // Leaflet's popupPane (z-index 700) ALWAYS renders cleanly ON TOP of all truck roads & badges!
+    const paneParent=map.getPane('overlayPane')?.parentNode;
+    if(!map.getPane('truckNetworkPane')){
+      const pane=map.createPane('truckNetworkPane',paneParent);
+      pane.style.zIndex='405';
+    }
+    if(!map.getPane('truckLabelPane')){
+      const pane=map.createPane('truckLabelPane',paneParent);
+      pane.style.zIndex='412';
+      pane.style.pointerEvents='none';
+    }
+    if(!truckNetworkLayer){
+      truckNetworkLayer=L.geoJSON(null,{
+        pane:'truckNetworkPane',
+        interactive:false,
+        style:f=>{
+          const s=classifyTruckSegment(f?.properties);
+          return {color:s.color,weight:s.weight,opacity:0.86,dashArray:s.dash||undefined};
+        },
+      }).addTo(map);
+    }else{
+      truckNetworkLayer.clearLayers();
+      if(!map.hasLayer(truckNetworkLayer))truckNetworkLayer.addTo(map);
+    }
+    if(!truckHitLayer){
+      truckHitLayer=L.geoJSON(null,{
+        pane:'truckNetworkPane',
+        style:{color:'#000',weight:24,opacity:0.001},
+        onEachFeature:(f,layer)=>{
+          layer.on('click',e=>{
+            L.DomEvent.stopPropagation(e);
+            showTruckRuleCard(f,e.latlng);
+          });
+        },
+      }).addTo(map);
+    }else{
+      truckHitLayer.clearLayers();
+      if(!map.hasLayer(truckHitLayer))truckHitLayer.addTo(map);
+    }
+    if(!truckLabelLayer){
+      truckLabelLayer=L.layerGroup().addTo(map);
+    }else{
+      truckLabelLayer.clearLayers();
+      if(!map.hasLayer(truckLabelLayer))truckLabelLayer.addTo(map);
+    }
+    if(Array.isArray(data.features)&&data.features.length){
+      truckNetworkFeatures=data.features;
+      truckNetworkLayer.addData(data);
+      truckHitLayer.addData(data);
+      // Only show compact KPRA (<30', 36', 38') and Restricted (⚠) tags when zoomed in (zoom >= 9.5)
+      // so statewide views stay clean and readable by color alone!
+      if(map.getZoom()>=9.5){
+        const placedPx=[];
+        const isPhone=window.matchMedia('(max-width:760px)').matches;
+        const minGapPx=isPhone?86:68;
+        for(const feat of data.features){
+          const info=classifyTruckSegment(feat?.properties);
+          if(!info.shortLabel)continue;
+          const mid=featureMidpointLatLng(feat.geometry);
+          if(!mid||!b.contains(mid))continue;
+          const pt=map.latLngToContainerPoint(mid);
+          if(placedPx.some(p=>Math.hypot(p.x-pt.x,p.y-pt.y)<minGapPx))continue;
+          placedPx.push(pt);
+          const icon=L.divIcon({
+            className:'tn-badge-pin',
+            iconSize:[0,0],
+            html:`<span class="tn-badge ${info.kind}">${esc(info.shortLabel)}</span>`,
+          });
+          L.marker(mid,{icon,pane:'truckLabelPane',interactive:false}).addTo(truckLabelLayer);
+        }
+      }
+      if(st)st.textContent='';
+    }else{
+      if(st)st.textContent=data.jurisdiction==='none'?'· CA only':'';
+    }
+  }catch(e){
+    if(e?.name==='AbortError')return;
+    if(st)st.textContent='· Unavailable';
+  }
+}
+function syncTnClearanceBtn(){
+  const b=$('tnClearanceToggle');
+  if(!b)return;
+  const on=Boolean(clearancesVisible&&activeClearanceState==='CA');
+  b.classList.toggle('active',on);
+  b.textContent=on?'Low Bridges: ON':'Low Bridges';
+}
+if($('tnClearanceToggle'))$('tnClearanceToggle').onclick=()=>{
+  const on=Boolean(clearancesVisible&&activeClearanceState==='CA');
+  truckAutoClearances=false;
+  setClearances(!on,'CA',false);
+  syncTnClearanceBtn();
+};
+function setTruckNetworkLayer(on){
+  truckNetworkOn=Boolean(on);
+  document.body.classList.toggle('has-truck-network',truckNetworkOn);
+  const btn=$('layerTruckNetwork'),leg=$('truckNetworkLegend');
+  if(btn){btn.setAttribute('aria-pressed',String(truckNetworkOn));btn.classList.toggle('active',truckNetworkOn)}
+  if(leg)leg.hidden=!truckNetworkOn;
+  if(!truckNetworkOn){
+    truckNetworkAbort?.abort();
+    truckNetworkFeatures=[];
+    closeTruckRuleCard();
+    if(truckNetworkLayer&&map?.hasLayer(truckNetworkLayer))map.removeLayer(truckNetworkLayer);
+    if(truckHitLayer&&map?.hasLayer(truckHitLayer))map.removeLayer(truckHitLayer);
+    if(truckLabelLayer&&map?.hasLayer(truckLabelLayer))map.removeLayer(truckLabelLayer);
+    if(truckAutoClearances&&clearancesVisible&&activeClearanceState==='CA'){
+      truckAutoClearances=false;
+      setClearances(false,'CA',false);
+    }
+    syncTnClearanceBtn();
+    return;
+  }
+  if(!clearancesVisible||activeClearanceState!=='CA'){
+    truckAutoClearances=true;
+    setClearances(true,'CA',false);
+  }
+  syncTnClearanceBtn();
+  refreshTruckNetwork();
+}
+if($('layerTruckNetwork'))$('layerTruckNetwork').onclick=()=>{setTruckNetworkLayer(!truckNetworkOn);setMapLayers(false)};
+if(map)map.on('moveend',()=>{
+  if(!truckNetworkOn)return;
+  clearTimeout(truckNetworkTimer);
+  truckNetworkTimer=setTimeout(refreshTruckNetwork,350);
+});
 function bindEmergencyAlerts(){
   if(!map||!window.routeEmergencyAlerts)return;
   emergencyAlertsCtrl=window.routeEmergencyAlerts.createMapController({

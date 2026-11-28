@@ -9,7 +9,7 @@
     return;
   }
   const serviceOrigin=bridge.serviceOrigin?.()||'';
-  const sharedEndpoint=/^\/api\/(search|route|nearest-road|incidents|provider-status|traffic\/.*)$/;
+  const sharedEndpoint=/^\/api\/(search|route|nearest-road|incidents|truck-network|provider-status|traffic\/.*)$/;
   const pending=new Map();
   let nextRequest=0;
   window.routeWeatherReply=(id,status,type,chunk,last)=>{
