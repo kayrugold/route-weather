@@ -50,7 +50,13 @@
     const normNum = normalizeNumbers(lower);
 
     // 1. Trip planning & destination
-    let m = body.match(/^(?:(?:set\s+)?destination(?:\s+to)?|navigate(?:\s+me)?\s+to|route(?:\s+me)?\s+to|drive(?:\s+me)?\s+to|go\s+to|take\s+me\s+to|head\s+to|directions\s+to)\s+(.+)$/i);
+    let m = body.match(/^(?:navigate(?:\s+me)?|route(?:\s+me)?|drive(?:\s+me)?|directions)\s+from\s+(.+?)\s+to\s+(.+)$/i);
+    if (m && m[1].trim() && m[2].trim()) {
+      const origin = cleanPhrase(m[1]);
+      const dest = cleanPhrase(m[2]);
+      return { action: 'destination', value: dest, origin, label: `Route: ${origin} → ${dest}` };
+    }
+    m = body.match(/^(?:(?:set\s+)?destination(?:\s+to)?|navigate(?:\s+me)?\s+to|route(?:\s+me)?\s+to|drive(?:\s+me)?\s+to|go\s+to|take\s+me\s+to|head\s+to|directions\s+to)\s+(.+)$/i);
     if (m && m[1].trim()) {
       const dest = cleanPhrase(m[1]);
       return { action: 'destination', value: dest, label: 'Destination: ' + dest };

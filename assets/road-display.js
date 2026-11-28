@@ -1,9 +1,25 @@
 (() => {
   // Draw advisory markers first so safety-critical reports stay above them.
   const priority={full:0,collision:1,stopped:2,debris:3,police:4,hold:5,incident:6,chain:7,lane:8,winter:9,work:10,cms:11,cctv:12,rwis:13};
-  const drawOrder=Object.keys(priority).reverse();
+  const priorityOrder=Object.keys(priority);
+  const drawOrder=priorityOrder.slice().reverse();
   const colors={full:'#ff737c',collision:'#ff9287',stopped:'#f4d07e',debris:'#f9bb74',police:'#acd6ff',hold:'#ff9c57',incident:'#ff9871',chain:'#9ddcff',
     lane:'#ffc06d',winter:'#c9e9ff',work:'#ffa254',cms:'#ffd26d',cctv:'#6fcaff',rwis:'#b5eab8'};
+
+  function minZoomForKind(kind){
+    return kind==='cctv'||kind==='cms'||kind==='rwis'?10:0;
+  }
+
+  function isVisibleAtZoom(kind,zoom){
+    return zoom>=minZoomForKind(kind);
+  }
+
+  function clusterCellSize(zoom){
+    if(zoom<8)return 18;
+    if(zoom<10)return 14;
+    if(zoom<12)return 9;
+    return 0;
+  }
 
   function makeSprite(kind,size,scale){
     const canvas=document.createElement('canvas');
@@ -69,11 +85,19 @@
 
   function reportsAtPoint(points,x,y){
     const hits=[];
+    const seen=new Set();
     for(const point of points){
       const distance=Math.hypot(point.x-x,point.y-y);
-      if(distance<=Math.max(12,point.size/2+3))hits.push({...point,distance});
+      if(distance<=Math.max(12,point.size/2+3)){
+        const group=point.items||[point.item];
+        for(const item of group){
+          if(seen.has(item))continue;
+          seen.add(item);
+          hits.push({item,distance});
+        }
+      }
     }
-    return hits.sort((a,b)=>priority[a.item.kind]-priority[b.item.kind]||a.distance-b.distance).map(hit=>hit.item);
+    return hits.sort((a,b)=>(priority[a.item.kind]??99)-(priority[b.item.kind]??99)||a.distance-b.distance).map(hit=>hit.item);
   }
 
   function hazardKind(report,fallback='incident'){
@@ -96,7 +120,7 @@
         this.sprites=new Map();
         this.points=[];
         this.zooming=false;
-        map.getPane('mapPane').append(this.canvas);
+        (map.getPane('norotatePane')||map.getPane('mapPane')).append(this.canvas);
         this.refresh();
       },
       onRemove(){
@@ -143,20 +167,40 @@
         const zoom=map.getZoom(), buckets=Object.fromEntries(drawOrder.map(kind=>[kind,[]]));
         const bounds=L.latLngBounds([[-pad,-pad],[size.x+pad,-pad],[size.x+pad,size.y+pad],[-pad,size.y+pad]]
           .map(point=>map.containerPointToLatLng(point)));
-        for(const item of getReports(bounds)){
+        for(const item of getReports(bounds,zoom)){
+          if(!isVisibleAtZoom(item.kind,zoom)||!buckets[item.kind])continue;
           const point=map.latLngToContainerPoint([item.lat,item.lon]);
           const x=point.x+pad,y=point.y+pad;
           if(x<0||y<0||x>width||y>height)continue;
           buckets[item.kind].push({item,x,y,size:iconSize(item.kind,zoom)});
         }
+        const cellSize=clusterCellSize(zoom);
+        let drawBuckets=buckets;
+        if(cellSize>0){
+          drawBuckets=Object.fromEntries(drawOrder.map(kind=>[kind,[]]));
+          const cells=new Map();
+          for(const kind of priorityOrder){
+            for(const pt of buckets[kind]){
+              const key=((pt.x/cellSize)|0)*65536+((pt.y/cellSize)|0);
+              const existing=cells.get(key);
+              if(existing){
+                if(existing.items.length<30)existing.items.push(pt.item);
+                continue;
+              }
+              pt.items=[pt.item];
+              cells.set(key,pt);
+              drawBuckets[kind].push(pt);
+            }
+          }
+        }
         this.points=[];
         for(const kind of drawOrder){
-          if(!buckets[kind].length)continue;
-          const edge=buckets[kind][0].size;
+          if(!drawBuckets[kind].length)continue;
+          const edge=drawBuckets[kind][0].size;
           const key=kind+':'+edge+':'+scale;
           if(!this.sprites.has(key))this.sprites.set(key,makeSprite(kind,edge,scale));
           const sprite=this.sprites.get(key);
-          for(const point of buckets[kind]){
+          for(const point of drawBuckets[kind]){
             ctx.drawImage(sprite,point.x-edge/2,point.y-edge/2,edge,edge);
             this.points.push(point);
           }
@@ -174,5 +218,5 @@
     }))();
   }
 
-  globalThis.routeWeatherRoadDisplay={createRoadDisplay,hazardKind,iconSize,priority,reportsAtPoint};
+  globalThis.routeWeatherRoadDisplay={createRoadDisplay,hazardKind,iconSize,priority,reportsAtPoint,minZoomForKind,isVisibleAtZoom,clusterCellSize};
 })();

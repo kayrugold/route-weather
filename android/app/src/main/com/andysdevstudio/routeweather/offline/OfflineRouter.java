@@ -264,14 +264,14 @@ public final class OfflineRouter {
                     try {
                         if (tryHighwayFirst) {
                             try {
-                                return executeBRouterOnce(Arrays.asList(a, b), highwayProfile, 32, 7_000L, 3.2, 1.45, gen);
+                                return executeBRouterOnce(Arrays.asList(a, b), highwayProfile, 48, 12_000L, 3.2, 1.45, gen);
                             } catch (CancellationException ce) {
                                 throw ce;
                             } catch (Exception ignored) {
                                 // Fall back to full profile if this leg requires a local/tertiary connector
                             }
                         }
-                        return runSingleBRouter(Arrays.asList(a, b), profileFile, 32, 14_000L, 2.6, 1.35, gen);
+                        return runSingleBRouter(Arrays.asList(a, b), profileFile, 48, 14_000L, 2.8, 1.35, gen);
                     } catch (CancellationException ce) {
                         throw ce;
                     } catch (Exception e) {
@@ -303,20 +303,43 @@ public final class OfflineRouter {
                 } else {
                     double[] a = expandedCoords.get(i);
                     double[] b = expandedCoords.get(i + 1);
-                    try {
-                        stitchedLegs.add(runSingleBRouter(Arrays.asList(a, b), profileFile, 96, 15_000L, 2.5, 1.3, gen));
-                        i++;
-                    } catch (CancellationException ce) {
-                        throw ce;
-                    } catch (Exception retryErr) {
-                        if (i + 2 <= legCount) {
-                            stitchedLegs.add(runSingleBRouter(
-                                    Arrays.asList(a, expandedCoords.get(i + 2)),
-                                    profileFile, 96, 18_000L, 3.0, 1.4, gen));
-                            i += 2;
-                        } else {
-                            throw retryErr;
+                    JSONObject healed = null;
+                    Exception lastErr = null;
+                    if (hasHighwayProfile && i > 0 && i < legCount - 1) {
+                        try {
+                            healed = executeBRouterOnce(Arrays.asList(a, b), highwayProfile, 96, 18_000L, 3.4, 1.5, gen);
+                        } catch (CancellationException ce) {
+                            throw ce;
+                        } catch (Exception e) {
+                            lastErr = e;
                         }
+                    }
+                    if (healed == null) {
+                        try {
+                            healed = runSingleBRouter(Arrays.asList(a, b), profileFile, 96, 18_000L, 2.8, 1.35, gen);
+                        } catch (CancellationException ce) {
+                            throw ce;
+                        } catch (Exception e) {
+                            lastErr = e;
+                        }
+                    }
+                    if (healed != null) {
+                        stitchedLegs.add(healed);
+                        i++;
+                    } else if (i + 2 <= legCount) {
+                        double[] c = expandedCoords.get(i + 2);
+                        File skipProfile = hasHighwayProfile ? highwayProfile : profileFile;
+                        try {
+                            healed = executeBRouterOnce(Arrays.asList(a, c), skipProfile, 96, 22_000L, 3.5, 1.5, gen);
+                        } catch (CancellationException ce) {
+                            throw ce;
+                        } catch (Exception skipErr) {
+                            healed = runSingleBRouter(Arrays.asList(a, c), profileFile, 96, 22_000L, 3.2, 1.45, gen);
+                        }
+                        stitchedLegs.add(healed);
+                        i += 2;
+                    } else {
+                        throw lastErr != null ? lastErr : new IllegalStateException("Offline routing failed on leg " + (i + 1));
                     }
                 }
             }

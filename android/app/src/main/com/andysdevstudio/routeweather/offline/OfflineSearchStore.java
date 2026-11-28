@@ -96,13 +96,65 @@ public final class OfflineSearchStore implements Closeable {
                 }
             }
 
-            // 3. If still empty and comma-separated (e.g. "Some St, Anderson"), try street alone or city alone
-            if (all.isEmpty() && withoutHouse.contains(",")) {
-                String[] parts = withoutHouse.split(",", 2);
-                String firstPart = parts[0].trim();
-                String restPart = parts[1].trim();
-                if (firstPart.length() >= 3) runFtsPass(firstPart, requestedRegion, mode, nearLat, nearLon, all);
-                if (all.isEmpty() && restPart.length() >= 2) runFtsPass(restPart, requestedRegion, mode, nearLat, nearLon, all);
+            // 3. If still empty, split street/POI vs city (handles comma, "in/near/at", and spoken "Street City" without comma)
+            if (all.isEmpty()) {
+                String[] split = splitStreetAndCity(withoutHouse);
+                if (split != null) {
+                    String firstPart = split[0];
+                    String cityPart = split[1];
+                    Double cityLat = nearLat;
+                    Double cityLon = nearLon;
+                    Candidate bestCity = null;
+                    if (cityPart.length() >= 2) {
+                        List<Candidate> cityHits = new ArrayList<>();
+                        runFtsPass(cityPart, requestedRegion, "places", nearLat, nearLon, cityHits);
+                        if (requestedRegion != null) {
+                            List<Candidate> inSt = new ArrayList<>();
+                            for (Candidate c : cityHits) if (c.inRequestedState) inSt.add(c);
+                            if (!inSt.isEmpty()) cityHits = inSt;
+                        }
+                        Collections.sort(cityHits, (a, b) -> Double.compare(b.score, a.score));
+                        if (!cityHits.isEmpty()) {
+                            bestCity = cityHits.get(0);
+                            cityLat = bestCity.lat;
+                            cityLon = bestCity.lon;
+                        }
+                    }
+                    if (firstPart.length() >= 3) {
+                        runFtsPass(firstPart, requestedRegion, mode, cityLat, cityLon, all);
+                        if (!all.isEmpty() && bestCity != null) {
+                            for (int i = 0; i < all.size(); i++) {
+                                Candidate c = all.get(i);
+                                double dCity = haversineMeters(bestCity.lat, bestCity.lon, c.lat, c.lon);
+                                double cityBoost = dCity <= 18000.0 ? 700.0 - (dCity / 100.0)
+                                        : dCity <= 40000.0 ? 250.0 - (dCity / 250.0) : 0.0;
+                                String label = c.name;
+                                if (houseNumber != null && "street".equals(c.category) && !label.startsWith(houseNumber + " ")) {
+                                    label = houseNumber + " " + label;
+                                }
+                                if (dCity <= 25000.0 && !label.toLowerCase(Locale.US).contains(cityPart.toLowerCase(Locale.US))) {
+                                    label = label + ", " + bestCity.name;
+                                }
+                                String sub = (houseNumber != null && "street".equals(c.category))
+                                        ? "Street (approx. " + houseNumber + ")" : c.subtitle;
+                                String cat = (houseNumber != null && "street".equals(c.category)) ? "address" : c.category;
+                                all.set(i, new Candidate(label, sub, cat, c.lat, c.lon, c.rank, dCity,
+                                        c.score + cityBoost, c.inRequestedState));
+                            }
+                        } else if (!all.isEmpty() && houseNumber != null) {
+                            for (int i = 0; i < all.size(); i++) {
+                                Candidate c = all.get(i);
+                                if ("street".equals(c.category)) {
+                                    all.set(i, new Candidate(houseNumber + " " + c.name, "Street (approx. " + houseNumber + ")",
+                                            "address", c.lat, c.lon, c.rank + 10, c.distanceMeters, c.score + 20.0, c.inRequestedState));
+                                }
+                            }
+                        }
+                    }
+                    if (all.isEmpty() && bestCity != null) {
+                        all.add(bestCity);
+                    }
+                }
             }
 
             // 4. When user explicitly specified a state/province, filter out other states if any in-state match exists
@@ -341,24 +393,62 @@ public final class OfflineSearchStore implements Closeable {
                 if (!head.isEmpty()) return new ParsedQuery(head, r);
             }
         }
-        // 2. Space-separated trailing 2-letter state/province code (e.g. "Anderson CA", "Elizabethton TN")
+        // 2. Space-separated trailing state/province (2-word names like "New York" / "British Columbia", or 1-word code/name like "CA" / "California")
         String[] parts = input.split("\\s+");
+        if (parts.length >= 3) {
+            String lastTwo = parts[parts.length - 2] + " " + parts[parts.length - 1];
+            NorthAmericaRegions.Region r2 = NorthAmericaRegions.findByToken(lastTwo);
+            if (r2 != null) {
+                StringBuilder head = new StringBuilder();
+                for (int i = 0; i < parts.length - 2; i++) {
+                    if (i > 0) head.append(' ');
+                    head.append(parts[i]);
+                }
+                String trimmedHead = head.toString().replaceAll(",$", "").trim();
+                if (!trimmedHead.isEmpty()) return new ParsedQuery(trimmedHead, r2);
+            }
+        }
         if (parts.length >= 2) {
             String last = parts[parts.length - 1];
-            if (last.length() == 2) {
-                NorthAmericaRegions.Region r = NorthAmericaRegions.findByToken(last);
-                if (r != null) {
-                    StringBuilder head = new StringBuilder();
-                    for (int i = 0; i < parts.length - 1; i++) {
-                        if (i > 0) head.append(' ');
-                        head.append(parts[i]);
-                    }
-                    String trimmedHead = head.toString().replaceAll(",$", "").trim();
-                    if (!trimmedHead.isEmpty()) return new ParsedQuery(trimmedHead, r);
+            NorthAmericaRegions.Region r = NorthAmericaRegions.findByToken(last);
+            if (r != null) {
+                StringBuilder head = new StringBuilder();
+                for (int i = 0; i < parts.length - 1; i++) {
+                    if (i > 0) head.append(' ');
+                    head.append(parts[i]);
                 }
+                String trimmedHead = head.toString().replaceAll(",$", "").trim();
+                if (!trimmedHead.isEmpty()) return new ParsedQuery(trimmedHead, r);
             }
         }
         return new ParsedQuery(input, null);
+    }
+
+    private static final java.util.regex.Pattern PREP_SPLIT =
+            java.util.regex.Pattern.compile("^(.+?)\\s+(?:in|near|at)\\s+(.+)$", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern SUFFIX_CITY_SPLIT =
+            java.util.regex.Pattern.compile(
+                    "^(.+?\\b(?:road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|lane|ln|court|ct|place|pl|circle|cir|way|wy|highway|hwy|parkway|pkwy|trail|trl|terrace|ter))\\s+([A-Za-z][A-Za-z\\s.-]{1,})$",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private static String[] splitStreetAndCity(String input) {
+        if (input == null || input.isEmpty()) return null;
+        if (input.contains(",")) {
+            String[] parts = input.split(",", 2);
+            String a = parts[0].trim(), b = parts[1].trim();
+            if (!a.isEmpty() && !b.isEmpty()) return new String[]{a, b};
+        }
+        java.util.regex.Matcher pm = PREP_SPLIT.matcher(input);
+        if (pm.matches()) {
+            String a = pm.group(1).trim(), b = pm.group(2).trim();
+            if (a.length() >= 2 && b.length() >= 2) return new String[]{a, b};
+        }
+        java.util.regex.Matcher sm = SUFFIX_CITY_SPLIT.matcher(input);
+        if (sm.matches()) {
+            String a = sm.group(1).trim(), b = sm.group(2).trim();
+            if (a.length() >= 3 && b.length() >= 2) return new String[]{a, b};
+        }
+        return null;
     }
 
     private static final class ParsedQuery {
@@ -413,6 +503,7 @@ public final class OfflineSearchStore implements Closeable {
         for (String token : tokens) {
             if (token.isEmpty()) continue;
             if (tokens.length > 1 && isCommonStateToken(token)) continue;
+            if (tokens.length > 2 && ("in".equals(token) || "at".equals(token) || "near".equals(token))) continue;
             specific.add(token);
         }
         if (specific.isEmpty()) {
