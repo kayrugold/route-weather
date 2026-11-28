@@ -72,6 +72,14 @@ export default {
       const res = await dirStub().fetch(new Request('https://dir/update-handle', {method: 'POST', body: request.body}));
       return withCors(res, request);
     }
+    if (path === '/api/groups/pin-visibility' && request.method === 'POST') {
+      const res = await dirStub().fetch(new Request('https://dir/pin-visibility', {method: 'POST', body: request.body}));
+      return withCors(res, request);
+    }
+    if (path === '/api/groups/set-role' && request.method === 'POST') {
+      const res = await dirStub().fetch(new Request('https://dir/set-role', {method: 'POST', body: request.body}));
+      return withCors(res, request);
+    }
 
     // Public channel WebSocket: /ws/public/:channel
     const pubMatch = path.match(/^\/ws\/public\/([^/]+)$/);
@@ -104,6 +112,8 @@ export default {
       fwdUrl.searchParams.set('channelId', groupId);
       fwdUrl.searchParams.set('groupType', member.type);
       fwdUrl.searchParams.set('clientId', member.userId);
+      fwdUrl.searchParams.set('role', member.role || 'member');
+      fwdUrl.searchParams.set('pinVisibility', member.pinVisibility || 'all');
       if (!fwdUrl.searchParams.get('handle')) {
         fwdUrl.searchParams.set('handle', member.handle);
       }

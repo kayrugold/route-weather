@@ -20,6 +20,7 @@ export class GroupDirectory extends DurableObject {
         type TEXT NOT NULL,
         name TEXT NOT NULL,
         owner_id TEXT NOT NULL,
+        pin_visibility TEXT NOT NULL DEFAULT 'all',
         created_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS members (
@@ -35,6 +36,11 @@ export class GroupDirectory extends DurableObject {
       CREATE INDEX IF NOT EXISTS idx_groups_code ON groups(invite_code);
       CREATE INDEX IF NOT EXISTS idx_members_token ON members(member_token);
     `);
+    try {
+      this.sql.exec("ALTER TABLE groups ADD COLUMN pin_visibility TEXT NOT NULL DEFAULT 'all'");
+    } catch {
+      // Column already exists
+    }
   }
 
   async fetch(request) {
@@ -67,6 +73,14 @@ export class GroupDirectory extends DurableObject {
       if (request.method === 'POST' && path === '/update-handle') {
         const body = await request.json();
         return this.handleUpdateHandle(body);
+      }
+      if (request.method === 'POST' && path === '/pin-visibility') {
+        const body = await request.json();
+        return this.handleSetPinVisibility(body);
+      }
+      if (request.method === 'POST' && path === '/set-role') {
+        const body = await request.json();
+        return this.handleSetRole(body);
       }
       if (request.method === 'GET' && path === '/verify') {
         return this.handleVerify(url.searchParams.get('groupId'), url.searchParams.get('token'));
@@ -203,7 +217,10 @@ export class GroupDirectory extends DurableObject {
     if (!auth.length || auth[0].status !== 'approved') {
       return Response.json({error: 'Unauthorized'}, {status: 401});
     }
+    const grpRows = [...this.sql.exec('SELECT pin_visibility FROM groups WHERE group_id = ?', groupId)];
+    const pinVisibility = grpRows[0]?.pin_visibility === 'managers' ? 'managers' : 'all';
     const isOwner = auth[0].role === 'owner';
+    const canManage = isOwner || auth[0].role === 'manager';
     const members = [
       ...this.sql.exec(
         'SELECT user_id, handle, role, status, created_at FROM members WHERE group_id = ? ORDER BY created_at DESC',
@@ -212,7 +229,9 @@ export class GroupDirectory extends DurableObject {
     ];
     return Response.json({
       isOwner,
-      pending: isOwner ? members.filter(m => m.status === 'pending') : [],
+      myRole: auth[0].role,
+      pinVisibility,
+      pending: canManage ? members.filter(m => m.status === 'pending') : [],
       approved: members.filter(m => m.status === 'approved'),
     });
   }
@@ -229,8 +248,9 @@ export class GroupDirectory extends DurableObject {
         groupId, token
       ),
     ];
-    if (!auth.length || auth[0].role !== 'owner' || auth[0].status !== 'approved') {
-      return Response.json({error: 'Owner authorization required'}, {status: 403});
+    const canManage = auth.length && auth[0].status === 'approved' && (auth[0].role === 'owner' || auth[0].role === 'manager');
+    if (!canManage) {
+      return Response.json({error: 'Owner or manager authorization required'}, {status: 403});
     }
     if (!targetUserId) return Response.json({error: 'Missing targetUserId'}, {status: 400});
 
@@ -263,9 +283,29 @@ export class GroupDirectory extends DurableObject {
     if (!auth.length || auth[0].status !== 'approved') {
       return Response.json({error: 'Unauthorized'}, {status: 401});
     }
-    const removeId = targetUserId && auth[0].role === 'owner' ? targetUserId : auth[0].user_id;
-    this.sql.exec('DELETE FROM members WHERE group_id = ? AND user_id = ?', groupId, removeId);
-    return Response.json({ok: true, removedUserId: removeId});
+    if (targetUserId && targetUserId !== auth[0].user_id) {
+      const targetRows = [
+        ...this.sql.exec(
+          'SELECT role FROM members WHERE group_id = ? AND user_id = ?',
+          groupId, targetUserId
+        ),
+      ];
+      if (!targetRows.length) {
+        return Response.json({error: 'Member not found'}, {status: 404});
+      }
+      const targetRole = targetRows[0].role;
+      const callerRole = auth[0].role;
+      const allowed =
+        (callerRole === 'owner' && targetRole !== 'owner') ||
+        (callerRole === 'manager' && targetRole === 'member');
+      if (!allowed) {
+        return Response.json({error: 'Not authorized to remove this member'}, {status: 403});
+      }
+      this.sql.exec('DELETE FROM members WHERE group_id = ? AND user_id = ?', groupId, targetUserId);
+      return Response.json({ok: true, removedUserId: targetUserId});
+    }
+    this.sql.exec('DELETE FROM members WHERE group_id = ? AND user_id = ?', groupId, auth[0].user_id);
+    return Response.json({ok: true, removedUserId: auth[0].user_id});
   }
 
   handleUpdateHandle(body) {
@@ -287,11 +327,52 @@ export class GroupDirectory extends DurableObject {
     return Response.json({ok: true, handle});
   }
 
+  handleSetPinVisibility(body) {
+    const groupId = String(body?.groupId || '');
+    const token = String(body?.token || '');
+    const vis = body?.pinVisibility === 'managers' ? 'managers' : 'all';
+    const auth = [
+      ...this.sql.exec(
+        'SELECT role, status FROM members WHERE group_id = ? AND member_token = ?',
+        groupId, token
+      ),
+    ];
+    if (!auth.length || auth[0].role !== 'owner' || auth[0].status !== 'approved') {
+      return Response.json({error: 'Owner authorization required'}, {status: 403});
+    }
+    this.sql.exec('UPDATE groups SET pin_visibility = ? WHERE group_id = ?', vis, groupId);
+    return Response.json({ok: true, pinVisibility: vis});
+  }
+
+  handleSetRole(body) {
+    const groupId = String(body?.groupId || '');
+    const token = String(body?.token || '');
+    const targetUserId = String(body?.targetUserId || '');
+    const nextRole = body?.role === 'manager' ? 'manager' : 'member';
+    const auth = [
+      ...this.sql.exec(
+        'SELECT user_id, role, status FROM members WHERE group_id = ? AND member_token = ?',
+        groupId, token
+      ),
+    ];
+    if (!auth.length || auth[0].role !== 'owner' || auth[0].status !== 'approved') {
+      return Response.json({error: 'Owner authorization required'}, {status: 403});
+    }
+    if (!targetUserId || targetUserId === auth[0].user_id) {
+      return Response.json({error: 'Invalid target member'}, {status: 400});
+    }
+    this.sql.exec(
+      "UPDATE members SET role = ? WHERE group_id = ? AND user_id = ? AND role != 'owner'",
+      nextRole, groupId, targetUserId
+    );
+    return Response.json({ok: true, targetUserId, role: nextRole});
+  }
+
   handleVerify(groupId, token) {
     if (!groupId || !token) return Response.json({valid: false}, {status: 401});
     const rows = [
       ...this.sql.exec(
-        `SELECT m.user_id, m.handle, m.role, m.status, g.type, g.name
+        `SELECT m.user_id, m.handle, m.role, m.status, g.type, g.name, g.pin_visibility
          FROM members m JOIN groups g ON g.group_id = m.group_id
          WHERE m.group_id = ? AND m.member_token = ? AND m.status = 'approved'`,
         groupId, token
@@ -305,6 +386,7 @@ export class GroupDirectory extends DurableObject {
       role: rows[0].role,
       type: rows[0].type,
       name: rows[0].name,
+      pinVisibility: rows[0].pin_visibility === 'managers' ? 'managers' : 'all',
     });
   }
 }

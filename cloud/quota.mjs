@@ -5,6 +5,7 @@ const limits = {
   routing: {total: 5000, demo: 500},
   reverse: {total: 2000, demo: 200},
   traffic: {total: 10000, demo: 1000},
+  incidents: {total: 10000, demo: 1500},
 };
 
 export class TripQuota {

@@ -41,6 +41,18 @@ export class RadioRoom extends DurableObject {
     const groupType = url.searchParams.get('groupType') || 'PUB'; // 'PUB' | 'FAM' | 'CMP'
     const clientId = (url.searchParams.get('clientId') || crypto.randomUUID()).slice(0, 64);
     const handle = sanitizeHandle(url.searchParams.get('handle'));
+    const role = url.searchParams.get('role') || 'member';
+    const pinVisibility = url.searchParams.get('pinVisibility') === 'managers' ? 'managers' : 'all';
+    if (groupType === 'CMP' || groupType === 'FAM') {
+      this.roomPinVisibility = pinVisibility;
+      for (const existingWs of this.ctx.getWebSockets()) {
+        const em = this.getMeta(existingWs);
+        if (em.pinVisibility !== pinVisibility) {
+          em.pinVisibility = pinVisibility;
+          this.setMeta(existingWs, em);
+        }
+      }
+    }
     const slotId = this.nextSlotId;
     this.nextSlotId = (this.nextSlotId % 250) + 1;
 
@@ -52,6 +64,8 @@ export class RadioRoom extends DurableObject {
       clientId,
       slotId,
       handle,
+      role,
+      pinVisibility,
       channelId,
       groupType,
       lat: null,
@@ -59,7 +73,7 @@ export class RadioRoom extends DurableObject {
       heading: null,
       speedMph: null,
       rangeMi: groupType === 'PUB' ? 30 : 0,
-      sharePin: groupType === 'CMP',
+      sharePin: groupType === 'CMP' || groupType === 'FAM',
       joinedAt: Date.now(),
       lastSeen: Date.now(),
     });
@@ -161,11 +175,53 @@ export class RadioRoom extends DurableObject {
           const r = Number(data.rangeMi);
           meta.rangeMi = r <= 0 ? 0 : Math.min(500, Math.max(1, r));
         }
-        if (meta.groupType === 'CMP' && typeof data.sharePin === 'boolean') {
+        if ((meta.groupType === 'CMP' || meta.groupType === 'FAM') && typeof data.sharePin === 'boolean') {
           meta.sharePin = data.sharePin;
+        }
+        if ((meta.groupType === 'CMP' || meta.groupType === 'FAM') && meta.role === 'owner' && (data.pinVisibility === 'all' || data.pinVisibility === 'managers')) {
+          this.roomPinVisibility = data.pinVisibility;
         }
         this.setMeta(ws, meta);
         this.broadcastPresence(data.type === 'hello');
+        break;
+      }
+
+      case 'update_policy': {
+        if (meta.groupType !== 'CMP' && meta.groupType !== 'FAM') break;
+        const isOwner = meta.role === 'owner';
+        const isManager = meta.role === 'manager';
+        if (isOwner && (data.pinVisibility === 'all' || data.pinVisibility === 'managers')) {
+          this.roomPinVisibility = data.pinVisibility;
+          for (const peerWs of this.ctx.getWebSockets()) {
+            const peer = this.getMeta(peerWs);
+            peer.pinVisibility = data.pinVisibility;
+            this.setMeta(peerWs, peer);
+          }
+        }
+        if (isOwner && data.targetClientId && (data.role === 'manager' || data.role === 'member')) {
+          for (const peerWs of this.ctx.getWebSockets()) {
+            const peer = this.getMeta(peerWs);
+            if (peer.clientId === data.targetClientId && peer.role !== 'owner') {
+              peer.role = data.role;
+              this.setMeta(peerWs, peer);
+            }
+          }
+        }
+        if ((isOwner || isManager) && data.kickClientId) {
+          for (const peerWs of this.ctx.getWebSockets()) {
+            const peer = this.getMeta(peerWs);
+            if (peer.clientId === data.kickClientId) {
+              const allowed = (isOwner && peer.role !== 'owner') || (isManager && peer.role === 'member');
+              if (allowed) {
+                this.sendJson(peerWs, {type: 'kicked', groupType: meta.groupType});
+                try { peerWs.close(4003, 'Removed from group'); } catch {}
+              }
+            }
+          }
+        }
+        if (isOwner || isManager) {
+          this.broadcastPresence(true);
+        }
         break;
       }
 
@@ -224,7 +280,7 @@ export class RadioRoom extends DurableObject {
       }
 
       case 'ping_driver': {
-        if (meta.groupType !== 'CMP' || !data.targetClientId) return;
+        if ((meta.groupType !== 'CMP' && meta.groupType !== 'FAM') || !data.targetClientId) return;
         for (const peerWs of this.ctx.getWebSockets()) {
           const peer = this.getMeta(peerWs);
           if (peer.clientId === data.targetClientId) {
@@ -344,12 +400,15 @@ export class RadioRoom extends DurableObject {
     const groupType = metas[0].meta.groupType || 'PUB';
     const channelId = metas[0].meta.channelId || 'CH19';
 
-    if (groupType === 'CMP') {
+    if (groupType === 'CMP' || groupType === 'FAM') {
+      const attachedVis = metas.find(({meta}) => meta.pinVisibility === 'managers')?.meta.pinVisibility;
+      const vis = (this.roomPinVisibility || attachedVis) === 'managers' ? 'managers' : 'all';
       const pins = metas
         .filter(({meta}) => meta.sharePin && Number.isFinite(meta.lat) && Number.isFinite(meta.lon))
         .map(({meta}) => ({
           clientId: meta.clientId,
           handle: meta.handle,
+          role: meta.role || 'member',
           lat: meta.lat,
           lon: meta.lon,
           heading: meta.heading,
@@ -357,24 +416,14 @@ export class RadioRoom extends DurableObject {
           updatedAt: meta.lastSeen,
         }));
       for (const {ws, meta} of metas) {
+        const canSeePins = vis === 'all' || meta.role === 'owner' || meta.role === 'manager';
         this.sendJson(ws, {
           type: 'presence',
           channelId,
           groupType,
+          pinVisibility: vis,
           nearbyCount: Math.max(0, metas.length - 1),
-          peers: pins.filter(p => p.clientId !== meta.clientId),
-        });
-      }
-      return;
-    }
-
-    if (groupType === 'FAM') {
-      for (const {ws} of metas) {
-        this.sendJson(ws, {
-          type: 'presence',
-          channelId,
-          groupType,
-          nearbyCount: Math.max(0, metas.length - 1),
+          peers: canSeePins ? pins.filter(p => p.clientId !== meta.clientId) : [],
         });
       }
       return;

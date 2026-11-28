@@ -343,6 +343,32 @@
     },error=>{done();note.textContent=error.message||'Could not get your location.'},
     {enableHighAccuracy:true,timeout:12000,maximumAge:10000});
   };
+  window.reportRoadObstruction=async type=>{
+    const validType=types.has(type)?type:'Debris in road';
+    if(navigator.onLine===false){
+      showRouterToast?.('Offline — cannot share obstruction report',true);
+      return false;
+    }
+    const gps=typeof currentGpsLatLon==='function'?currentGpsLatLon():null;
+    const postAt=async(lat,lon)=>{
+      await updateSharedReport({id:crypto.randomUUID(),title:validType,lat:Number(lat.toFixed(5)),lon:Number(lon.toFixed(5))},'create');
+      checkSharedReports(roadEnabled&&roadOrigin(),true);
+      showRouterToast?.(`Reported: ${validType}`);
+      status(`Shared "${validType}" with Route Weather drivers.`);
+      return true;
+    };
+    if(gps&&Number.isFinite(gps.lat)&&Number.isFinite(gps.lon)){
+      try{return await postAt(gps.lat,gps.lon)}
+      catch(e){showRouterToast?.(e.message||'Could not share report',true);return false}
+    }
+    androidLocation.getCurrentPosition(async({coords})=>{
+      try{
+        if(!Number.isFinite(coords.latitude)||!Number.isFinite(coords.longitude))throw Error('No GPS fix');
+        await postAt(coords.latitude,coords.longitude);
+      }catch(e){showRouterToast?.(e.message||'Could not share report',true)}
+    },()=>showRouterToast?.('Waiting for GPS to report obstruction',true),{enableHighAccuracy:true,timeout:10000,maximumAge:15000});
+    return true;
+  };
 
   function updateRoadAhead(){
     const origin=roadEnabled&&roadOrigin();
@@ -435,6 +461,29 @@
     if(prior?.items&&Date.now()-prior.checked<120000)return {...prior,items:prior.items.filter(item=>item.type!=='cctv')};
     return api('/api/state-road-overlay?state='+encodeURIComponent(code)+'&incidents=1');
   }
+  async function loadTomTomIncidents(origin){
+    if(!origin)return {items:[]};
+    let west=180,east=-180,south=90,north=-90;
+    if(origin.freeDrive){
+      const latPad=Math.min(0.65,lookaheadMiles/69);
+      const lonPad=Math.min(0.85,latPad/Math.max(0.25,Math.cos(origin.lat*Math.PI/180)));
+      west=origin.lon-lonPad;east=origin.lon+lonPad;
+      south=origin.lat-latPad;north=origin.lat+latPad;
+    }else{
+      const coords=roadCorridor(origin).geometry.coordinates;
+      if(!coords.length)return {items:[]};
+      for(const [lon,lat] of coords){
+        west=Math.min(west,lon);east=Math.max(east,lon);
+        south=Math.min(south,lat);north=Math.max(north,lat);
+      }
+      west-=0.06;east+=0.06;south-=0.06;north+=0.06;
+    }
+    // Clamp to max 2.2 deg span for TomTom incidents API
+    if(east-west>2.2){const mid=(east+west)/2;west=mid-1.1;east=mid+1.1;}
+    if(north-south>2.2){const mid=(north+south)/2;south=mid-1.1;north=mid+1.1;}
+    const bbox=[west,south,east,north].map(v=>v.toFixed(4)).join(',');
+    return api('/api/incidents?bbox='+encodeURIComponent(bbox));
+  }
   function checkRoadAhead(force=false){
     const origin=roadEnabled&&roadOrigin();
     checkSharedReports(origin,force);
@@ -448,13 +497,15 @@
       const catalog=await getStateRoadDirectory();
       const codes=findRouteStates(roadCorridor(origin),catalog.boundaries);
       const supported=codes.filter(code=>code==='CA'||catalog.directory[code]?.overlay);
-      const scope=supported.join(',');
+      const scope=supported.join(',')+'|'+lookaheadMiles;
       if(!force&&scope===roadScope&&Date.now()-roadFetched<120000)return;
-      const results=await Promise.allSettled(supported.map(stateAgencyReports));
-      roadReports=results.flatMap(result=>result.value?.items||[]);
+      const [ttRes,...results]=await Promise.allSettled([loadTomTomIncidents(origin),...supported.map(stateAgencyReports)]);
+      const ttItems=ttRes.status==='fulfilled'&&Array.isArray(ttRes.value?.items)?ttRes.value.items:[];
+      roadReports=[...ttItems,...results.flatMap(result=>result.value?.items||[])];
       roadFetched=Date.now();
       roadScope=scope;
       roadSources=[
+        ttRes.status==='fulfilled'?'TomTom Live':'TomTom unavailable',
         ...supported.map((code,i)=>code+' '+(results[i].status!=='fulfilled'?'unavailable':results[i].value.limited?'partial feed':'reports')),
         ...codes.filter(code=>!supported.includes(code)).map(code=>code+' has no in-app feed')
       ].join(' · ')||'No agency feed identified here';

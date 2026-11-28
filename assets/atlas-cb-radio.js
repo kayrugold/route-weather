@@ -97,6 +97,7 @@
       wxInterrupt: false, // false = Tone + Flash LED Only (default), true = Interrupt & Speak
       muted: false,
       shareCmpPin: true,
+      shareFamPin: true,
       famGroup: null,
       cmpGroup: null,
       serverUrl: '',
@@ -125,6 +126,7 @@
         wxInterrupt: state.wxInterrupt,
         muted: state.muted,
         shareCmpPin: state.shareCmpPin,
+        shareFamPin: state.shareFamPin,
         famGroup: state.famGroup,
         cmpGroup: state.cmpGroup,
         serverUrl: state.serverUrl,
@@ -133,7 +135,7 @@
   }
 
   function createController(opts = {}) {
-    const { map, getGps, getWxImpacts, onToast, onWxTap, onWxInterruptChanged } = opts;
+    const { map, getGps, getWxImpacts, onToast, onWxTap, onWxInterruptChanged, onRouteToPeer } = opts;
     const state = loadState();
     saveState(state);
 
@@ -142,9 +144,11 @@
     let reconnectTimers = { pub: null, fam: null, cmp: null };
     let nearbyCounts = { pub: 0, fam: 0, cmp: 0 };
     let connectedFlags = { pub: false, fam: false, cmp: false };
-    let cmpPeers = [];
-    let cmpLayerGroup = typeof L !== 'undefined' ? L.layerGroup() : null;
-    let cmpMarkers = new Map();
+    let groupPeers = { fam: [], cmp: [] };
+    let groupPinVisibility = { fam: 'all', cmp: 'all' };
+    let groupMyRole = { fam: 'member', cmp: 'member' };
+    let peerLayerGroup = typeof L !== 'undefined' ? L.layerGroup() : null;
+    let peerMarkers = new Map();
 
     // TX state
     let txActive = false;
@@ -517,9 +521,9 @@
       if (ws) {
         try { ws.onclose = null; ws.close(); } catch {}
       }
-      if (slot === 'cmp') {
-        cmpPeers = [];
-        renderCmpPins();
+      if (slot === 'cmp' || slot === 'fam') {
+        groupPeers[slot] = [];
+        renderGroupPins();
       }
     }
 
@@ -536,6 +540,7 @@
       };
       if (slot === 'pub') payload.rangeMi = state.rangeMi;
       if (slot === 'cmp') payload.sharePin = Boolean(state.shareCmpPin);
+      if (slot === 'fam') payload.sharePin = Boolean(state.shareFamPin);
       try { ws.send(JSON.stringify(payload)); } catch {}
     }
 
@@ -623,9 +628,10 @@
       switch (msg.type) {
         case 'presence': {
           nearbyCounts[slot] = Number(msg.nearbyCount || 0);
-          if (slot === 'cmp' && Array.isArray(msg.peers)) {
-            cmpPeers = msg.peers;
-            renderCmpPins();
+          if ((slot === 'cmp' || slot === 'fam') && Array.isArray(msg.peers)) {
+            groupPeers[slot] = msg.peers;
+            if (msg.pinVisibility) groupPinVisibility[slot] = msg.pinVisibility;
+            renderGroupPins();
           }
           syncStripUi();
           break;
@@ -637,9 +643,15 @@
           break;
         }
         case 'driver_ping': {
-          flashLed('cmp');
-          playRadioTone('rx_break');
-          toast(`CMP: ${msg.fromHandle || 'Fleet driver'} is calling you`);
+          const pingSlot = msg.groupType === 'FAM' ? 'fam' : 'cmp';
+          flashLed(pingSlot);
+          playRadioTone(pingSlot === 'cmp' ? 'rx_break_cmp' : 'rx_break');
+          toast(`${msg.groupType || 'CMP'}: ${msg.fromHandle || 'Driver'} is calling you`);
+          break;
+        }
+        case 'kicked': {
+          const kickedSlot = msg.groupType === 'FAM' ? 'fam' : 'cmp';
+          clearRemovedGroup(kickedSlot, `You were removed from ${msg.groupType || kickedSlot.toUpperCase()}`);
           break;
         }
         case 'rx_clash': {
@@ -1157,83 +1169,166 @@
     }
 
     // -------------------------------------------------------------------------
-    // CMP Live Truck Pins on Route Atlas Map
+    // Live Fleet (CMP amber) & Family (FAM green) Dots on Route Atlas Map
+    // Shown ONLY when CMP or FAM is the active/highlighted channel
     // -------------------------------------------------------------------------
-    function renderCmpPins() {
-      if (!map || !cmpLayerGroup) return;
-      if (!state.enabled || state.cmpGroup?.status !== 'approved' || !cmpPeers.length) {
-        cmpLayerGroup.clearLayers();
-        cmpMarkers.clear();
-        if (map.hasLayer(cmpLayerGroup)) map.removeLayer(cmpLayerGroup);
+    function renderGroupPins() {
+      if (!map || !peerLayerGroup) return;
+      const activeSlot = state.channel === 'CMP' ? 'cmp' : state.channel === 'FAM' ? 'fam' : null;
+      const grp = activeSlot === 'cmp' ? state.cmpGroup : activeSlot === 'fam' ? state.famGroup : null;
+      const peers = activeSlot ? (groupPeers[activeSlot] || []) : [];
+
+      if (!state.enabled || !activeSlot || grp?.status !== 'approved' || !peers.length) {
+        peerLayerGroup.clearLayers();
+        peerMarkers.clear();
+        if (map.hasLayer(peerLayerGroup)) map.removeLayer(peerLayerGroup);
         return;
       }
-      if (!map.hasLayer(cmpLayerGroup)) cmpLayerGroup.addTo(map);
+      if (!map.hasLayer(peerLayerGroup)) peerLayerGroup.addTo(map);
       const myGps = getGps?.();
       const activeIds = new Set();
+      const isFam = activeSlot === 'fam';
+      const chLabel = isFam ? 'FAM' : 'CMP';
+      const dotCls = isFam ? 'fam' : 'cmp';
 
-      for (const peer of cmpPeers) {
+      for (const peer of peers) {
         if (!Number.isFinite(peer.lat) || !Number.isFinite(peer.lon)) continue;
-        activeIds.add(peer.clientId);
-        const heading = Number.isFinite(peer.heading) ? Math.round(peer.heading) : 0;
-        const speedTxt = Number.isFinite(peer.speedMph) ? `${Math.round(peer.speedMph)} mph` : 'Stopped';
+        const markerKey = `${activeSlot}:${peer.clientId}`;
+        activeIds.add(markerKey);
+        const hasHeading = Number.isFinite(peer.heading);
+        const heading = hasHeading ? Math.round(peer.heading) : 0;
+        const speedTxt = Number.isFinite(peer.speedMph) && peer.speedMph >= 2 ? `${Math.round(peer.speedMph)} mph` : 'Stopped';
         const distMi = myGps ? haversineMiles(myGps.lat, myGps.lon, peer.lat, peer.lon) : null;
         const distTxt = distMi !== null ? `${distMi < 1 ? '<1' : Math.round(distMi)} mi away` : '';
+        const ageSec = peer.updatedAt ? Math.max(0, Math.round((Date.now() - peer.updatedAt) / 1000)) : null;
+        const ageTxt = ageSec !== null ? (ageSec < 60 ? `${ageSec}s ago` : `${Math.round(ageSec / 60)}m ago`) : '';
+        const roleTag = peer.role === 'owner' ? 'Owner' : peer.role === 'manager' ? 'Manager' : (isFam ? 'Family' : 'Driver');
 
         const icon = L.divIcon({
           className: 'cb-truck-pin',
-          iconSize: [40, 46],
-          iconAnchor: [20, 23],
+          iconSize: [34, 34],
+          iconAnchor: [17, 14],
           html: `<div class="cb-truck-badge">
-            <div class="cb-truck-arrow" style="transform:rotate(${heading}deg)">▲</div>
-            <div class="cb-truck-dot">🚛</div>
-            <span class="cb-truck-name">${escHtml(peer.handle)}</span>
+            ${hasHeading ? `<div class="cb-truck-arrow ${dotCls}" style="transform:rotate(${heading}deg)">▲</div>` : ''}
+            <div class="cb-truck-dot ${dotCls}"></div>
+            <span class="cb-truck-name ${dotCls}">${escHtml(peer.handle)}</span>
           </div>`,
         });
 
         const popupHtml = `<div class="cb-truck-popup">
-          <strong>${escHtml(peer.handle)}</strong>
-          <small>CMP Fleet · ${escHtml(speedTxt)}${distTxt ? ' · ' + escHtml(distTxt) : ''}</small>
-          <button type="button" class="cb-pin-radio-btn" data-client-id="${escHtml(peer.clientId)}" data-handle="${escHtml(peer.handle)}">📻 Radio on CMP</button>
+          <strong>${escHtml(peer.handle)} <small style="font-weight:500">(${escHtml(roleTag)})</small></strong>
+          <small>${chLabel} · ${escHtml(speedTxt)}${distTxt ? ' · ' + escHtml(distTxt) : ''}${ageTxt ? ' · ' + escHtml(ageTxt) : ''}</small>
+          <div class="cb-pin-actions">
+            <button type="button" class="cb-pin-radio-btn" data-slot="${activeSlot}" data-client-id="${escHtml(peer.clientId)}" data-handle="${escHtml(peer.handle)}">📻 Call ${chLabel}</button>
+            <button type="button" class="cb-pin-route-btn" data-slot="${activeSlot}" data-client-id="${escHtml(peer.clientId)}" data-handle="${escHtml(peer.handle)}" data-lat="${peer.lat}" data-lon="${peer.lon}">🧭 Route</button>
+          </div>
         </div>`;
 
-        let marker = cmpMarkers.get(peer.clientId);
+        let marker = peerMarkers.get(markerKey);
         if (marker) {
           marker.setLatLng([peer.lat, peer.lon]);
           marker.setIcon(icon);
           marker.setPopupContent(popupHtml);
         } else {
-          marker = L.marker([peer.lat, peer.lon], { icon, zIndexOffset: 400 });
-          marker.bindPopup(popupHtml, { maxWidth: 230, className: 'awareness-popup' });
-          marker.on('popupopen', () => {
-            const btn = document.querySelector(`.cb-pin-radio-btn[data-client-id="${CSS.escape(peer.clientId)}"]`);
-            if (btn) {
-              btn.onclick = () => {
-                marker.closePopup();
-                callCmpDriver(peer.clientId, peer.handle);
-              };
-            }
-          });
-          marker.addTo(cmpLayerGroup);
-          cmpMarkers.set(peer.clientId, marker);
+          marker = L.marker([peer.lat, peer.lon], { icon, zIndexOffset: 420 });
+          marker.bindPopup(popupHtml, { maxWidth: 250, className: 'awareness-popup' });
+          marker.addTo(peerLayerGroup);
+          peerMarkers.set(markerKey, marker);
         }
       }
 
-      for (const [id, marker] of cmpMarkers.entries()) {
+      for (const [id, marker] of peerMarkers.entries()) {
         if (!activeIds.has(id)) {
-          cmpLayerGroup.removeLayer(marker);
-          cmpMarkers.delete(id);
+          peerLayerGroup.removeLayer(marker);
+          peerMarkers.delete(id);
         }
       }
     }
 
-    function callCmpDriver(targetClientId, targetHandle) {
-      setChannel('CMP');
-      const ws = sockets.cmp;
+    function waitForSlotOpen(slot, timeoutMs = 2500) {
+      const existing = sockets[slot];
+      if (existing && existing.readyState === WebSocket.OPEN) return Promise.resolve(existing);
+      if (!existing || existing.readyState === WebSocket.CLOSED || existing.readyState === WebSocket.CLOSING) {
+        connectSlot(slot);
+      }
+      return new Promise(resolve => {
+        const start = Date.now();
+        const check = () => {
+          const ws = sockets[slot];
+          if (ws && ws.readyState === WebSocket.OPEN) { resolve(ws); return; }
+          if (Date.now() - start >= timeoutMs) { resolve(null); return; }
+          setTimeout(check, 80);
+        };
+        check();
+      });
+    }
+
+    async function callGroupPeer(slot, targetClientId, targetHandle) {
+      const ch = slot === 'fam' ? 'FAM' : 'CMP';
+      if (state.channel !== ch) setChannel(ch);
+      const ws = await waitForSlotOpen(slot, 2500);
       if (ws && ws.readyState === WebSocket.OPEN) {
         try { ws.send(JSON.stringify({ type: 'ping_driver', targetClientId })); } catch {}
       }
-      toast(`Calling ${targetHandle} on CMP…`);
+      toast(`Calling ${targetHandle} on ${ch}…`);
       startTransmit({ latched: true, targetHandle });
+    }
+
+    function locateGroupPeer(slot, clientId) {
+      const peers = groupPeers[slot] || [];
+      const peer = peers.find(p => p.clientId === clientId && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+      if (!peer) {
+        toast('That member is not sharing a live pin right now', true);
+        return false;
+      }
+      const ch = slot === 'fam' ? 'FAM' : 'CMP';
+      if (state.channel !== ch) setChannel(ch);
+      $id('cbRadioDialog')?.close();
+      if (map) {
+        const targetZoom = Math.max(map.getZoom ? map.getZoom() : 13, 14);
+        if (typeof map.flyTo === 'function') map.flyTo([peer.lat, peer.lon], targetZoom, { duration: 0.7 });
+        else if (typeof map.setView === 'function') map.setView([peer.lat, peer.lon], targetZoom);
+        setTimeout(() => {
+          const marker = peerMarkers.get(`${slot}:${peer.clientId}`);
+          if (marker) marker.openPopup();
+        }, 350);
+      }
+      return true;
+    }
+
+    function fitAllGroupPeers(slot) {
+      const peers = (groupPeers[slot] || []).filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+      if (!peers.length) {
+        toast('No other pins visible on the map right now', true);
+        return false;
+      }
+      const ch = slot === 'fam' ? 'FAM' : 'CMP';
+      if (state.channel !== ch) setChannel(ch);
+      $id('cbRadioDialog')?.close();
+      if (map && typeof map.fitBounds === 'function') {
+        const pts = peers.map(p => [p.lat, p.lon]);
+        const myGps = getGps?.();
+        if (myGps && Number.isFinite(myGps.lat) && Number.isFinite(myGps.lon)) {
+          pts.push([myGps.lat, myGps.lon]);
+        }
+        map.fitBounds(pts, { padding: [56, 56], maxZoom: 14 });
+      }
+      return true;
+    }
+
+    function clearRemovedGroup(slot, reason) {
+      closeSocket(slot);
+      if (slot === 'fam') state.famGroup = null; else state.cmpGroup = null;
+      pendingApprovals[slot] = [];
+      groupMembers[slot] = [];
+      groupPeers[slot] = [];
+      groupMyRole[slot] = '';
+      if (state.channel === slot.toUpperCase()) state.channel = 'CH19';
+      saveState(state);
+      syncConnections();
+      renderGroupPins();
+      if ($id('cbRadioDialog')?.open) renderDialog();
+      if (reason) toast(reason, true);
     }
 
     // -------------------------------------------------------------------------
@@ -1245,7 +1340,11 @@
         headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) {
+        const err = new Error(data.error || `HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
       return data;
     }
 
@@ -1314,6 +1413,8 @@
             const prevCount = pendingApprovals[slot].length;
             pendingApprovals[slot] = Array.isArray(info.pending) ? info.pending : [];
             groupMembers[slot] = Array.isArray(info.approved) ? info.approved : [];
+            if (info.pinVisibility) groupPinVisibility[slot] = info.pinVisibility;
+            if (info.myRole) groupMyRole[slot] = info.myRole;
             if (pendingApprovals[slot].length > prevCount) {
               flashLed(slot);
               toast(`${grp.type}: New join request awaiting your 1-tap approval`);
@@ -1321,7 +1422,11 @@
             syncStripUi();
             if ($id('cbRadioDialog')?.open) renderDialog();
           }
-        } catch {}
+        } catch (err) {
+          if (err?.status === 401 || err?.status === 403) {
+            clearRemovedGroup(slot, `You are no longer a member of ${grp.type}`);
+          }
+        }
       }
     }
 
@@ -1378,7 +1483,7 @@
         stopTransmit(false);
         stopRxPlayback();
         syncConnections();
-        renderCmpPins();
+        renderGroupPins();
         syncStripUi();
         return;
       }
@@ -1406,14 +1511,25 @@
         if (state.cmpGroup?.status === 'approved' && (!sockets.cmp || sockets.cmp.readyState !== WebSocket.OPEN)) connectSlot('cmp');
       } else if (norm === 'FAM') {
         clearLedPulse('fam');
-        if (state.famGroup?.status === 'approved') connectSlot('fam');
-        else openDialog('fam');
+        if (state.famGroup?.status === 'approved') {
+          if (!sockets.fam || (sockets.fam.readyState !== WebSocket.OPEN && sockets.fam.readyState !== WebSocket.CONNECTING)) {
+            connectSlot('fam');
+          }
+        } else {
+          openDialog('fam');
+        }
       } else if (norm === 'CMP') {
         clearLedPulse('cmp');
-        if (state.cmpGroup?.status === 'approved') connectSlot('cmp');
-        else openDialog('cmp');
+        if (state.cmpGroup?.status === 'approved') {
+          if (!sockets.cmp || (sockets.cmp.readyState !== WebSocket.OPEN && sockets.cmp.readyState !== WebSocket.CONNECTING)) {
+            connectSlot('cmp');
+          }
+        } else {
+          openDialog('cmp');
+        }
       }
       syncStripUi();
+      renderGroupPins();
       if ($id('cbRadioDialog')?.open) renderDialog();
       return true;
     }
@@ -1425,6 +1541,7 @@
       saveState(state);
       if (sockets.pub) sendPosPayload(sockets.pub, 'pub');
       syncStripUi();
+      renderGroupPins();
       if ($id('cbRadioDialog')?.open) renderDialog();
       return true;
     }
@@ -1684,8 +1801,29 @@
           </div>`
         : '';
 
-      const cmpPinHtml = type === 'CMP'
-        ? `<label class="cb-toggle-row"><input type="checkbox" id="cbSharePinChk" ${state.shareCmpPin ? 'checked' : ''}> Share my truck pin on map (${cmpPeers.length} other truck${cmpPeers.length === 1 ? '' : 's'} visible)</label>`
+      const peers = groupPeers[slot] || [];
+      const peerById = new Map(peers.map(p => [p.clientId, p]));
+      const myGps = getGps?.();
+      const shareChecked = type === 'CMP' ? state.shareCmpPin : state.shareFamPin;
+      const myRole = groupMyRole[slot] || grp.role || 'member';
+      const isOwner = myRole === 'owner';
+      const isManager = myRole === 'manager';
+      const vis = groupPinVisibility[slot] === 'managers' ? 'managers' : 'all';
+      const pinLabel = type === 'CMP'
+        ? `Share my truck pin on map (${peers.length} other truck${peers.length === 1 ? '' : 's'} visible)`
+        : `Share my green pin on FAM map (${peers.length} other member${peers.length === 1 ? '' : 's'} visible)`;
+      const sharePinHtml = `<label class="cb-toggle-row"><input type="checkbox" id="cbSharePinChk" ${shareChecked ? 'checked' : ''}> ${pinLabel}</label>`;
+      const ownerVisHtml = isOwner
+        ? `<div class="cb-stack" style="margin-top:6px">
+            <label for="cbPinVisSelect" class="cb-muted">Who can see ${type} pins on the map</label>
+            <select id="cbPinVisSelect">
+              <option value="all" ${vis === 'all' ? 'selected' : ''}>All approved ${type === 'CMP' ? 'fleet members' : 'family members'}</option>
+              <option value="managers" ${vis === 'managers' ? 'selected' : ''}>Owner &amp; Managers only</option>
+            </select>
+          </div>`
+        : (vis === 'managers' ? `<small class="cb-muted">Pin visibility is set to Owner &amp; Managers only.</small>` : '');
+      const fitAllBtnHtml = peers.length
+        ? `<button type="button" id="cbFitAllPinsBtn" style="margin-top:6px;width:100%">🗺 Fit All on Map (${peers.length})</button>`
         : '';
 
       return `
@@ -1697,7 +1835,9 @@
             </div>
             <button type="button" id="cbCopyCodeBtn">Copy Code</button>
           </div>
-          ${cmpPinHtml}
+          ${sharePinHtml}
+          ${ownerVisHtml}
+          ${fitAllBtnHtml}
           <div class="cb-actions-2" style="margin-top:8px">
             <button type="button" id="cbTuneGroupBtn" class="primary">Tune to ${type}</button>
             <button type="button" id="cbLeaveGroupBtn">Leave</button>
@@ -1707,9 +1847,30 @@
         <div class="cb-card">
           <h3>Approved Members (${members.length || 1})</h3>
           <div class="cb-member-list">
-            ${(members.length ? members : [{ handle: state.handle, role: grp.role }]).map(m =>
-              `<div class="cb-member-row"><span>${escHtml(m.handle)}</span><small class="cb-muted">${escHtml(m.role)}</small></div>`
-            ).join('')}
+            ${(members.length ? members : [{ handle: state.handle, role: grp.role, user_id: state.userId }]).map(m => {
+              const peer = m.user_id ? peerById.get(m.user_id) : null;
+              const distMi = peer && myGps && Number.isFinite(peer.lat) && Number.isFinite(peer.lon)
+                ? haversineMiles(myGps.lat, myGps.lon, peer.lat, peer.lon)
+                : null;
+              const distTag = distMi !== null ? ` <small class="cb-muted">· ${distMi < 1 ? '<1' : Math.round(distMi)} mi</small>` : '';
+              const locateBtn = peer && Number.isFinite(peer.lat) && Number.isFinite(peer.lon)
+                ? `<button type="button" class="cb-locate-btn" data-uid="${escHtml(m.user_id)}" title="Zoom to ${escHtml(m.handle)} on map" style="min-height:30px;padding:2px 8px;font-size:12px">📍</button>`
+                : '';
+              const roleBtn = isOwner && m.role !== 'owner' && m.user_id
+                ? `<button type="button" class="cb-role-btn" data-uid="${escHtml(m.user_id)}" data-next-role="${m.role === 'manager' ? 'member' : 'manager'}" style="min-height:30px;padding:2px 7px;font-size:11px">${m.role === 'manager' ? '★ Mgr' : 'Make Mgr'}</button>`
+                : `<small class="cb-muted">${escHtml(m.role)}</small>`;
+              const canRemove = m.user_id && m.user_id !== state.userId && (
+                (isOwner && m.role !== 'owner') ||
+                (isManager && m.role === 'member')
+              );
+              const removeBtn = canRemove
+                ? `<button type="button" class="cb-remove-btn" data-uid="${escHtml(m.user_id)}" data-handle="${escHtml(m.handle)}" title="Remove ${escHtml(m.handle)}" style="min-height:30px;padding:2px 8px;font-size:11px;color:#fca5a5;border-color:rgba(248,113,113,0.45)">✕</button>`
+                : '';
+              return `<div class="cb-member-row">
+                <span>${escHtml(m.handle)}${distTag}</span>
+                <div class="cb-row-tight">${locateBtn}${roleBtn}${removeBtn}</div>
+              </div>`;
+            }).join('')}
           </div>
         </div>
       `;
@@ -1799,11 +1960,77 @@
         }
         if ($id('cbSharePinChk')) {
           $id('cbSharePinChk').onchange = e => {
-            state.shareCmpPin = Boolean(e.target.checked);
+            if (slot === 'cmp') state.shareCmpPin = Boolean(e.target.checked);
+            else state.shareFamPin = Boolean(e.target.checked);
             saveState(state);
-            if (sockets.cmp) sendPosPayload(sockets.cmp, 'cmp');
+            if (sockets[slot]) sendPosPayload(sockets[slot], slot);
           };
         }
+        if ($id('cbPinVisSelect')) {
+          $id('cbPinVisSelect').onchange = async e => {
+            const grp = slot === 'fam' ? state.famGroup : state.cmpGroup;
+            if (!grp?.memberToken) return;
+            const pinVisibility = e.target.value === 'managers' ? 'managers' : 'all';
+            try {
+              await apiJson('/api/groups/pin-visibility', {
+                method: 'POST',
+                body: JSON.stringify({ groupId: grp.groupId, token: grp.memberToken, pinVisibility }),
+              });
+              groupPinVisibility[slot] = pinVisibility;
+              if (sockets[slot]?.readyState === WebSocket.OPEN) {
+                sockets[slot].send(JSON.stringify({ type: 'update_policy', pinVisibility }));
+              }
+              toast(pinVisibility === 'managers' ? `${type} pins: Managers only` : `${type} pins: All members`);
+            } catch (err) { toast(err.message, true); }
+          };
+        }
+        if ($id('cbFitAllPinsBtn')) {
+          $id('cbFitAllPinsBtn').onclick = () => fitAllGroupPeers(slot);
+        }
+        body.querySelectorAll('.cb-locate-btn').forEach(b => {
+          b.onclick = () => locateGroupPeer(slot, b.dataset.uid);
+        });
+        body.querySelectorAll('.cb-role-btn').forEach(b => {
+          b.onclick = async () => {
+            const grp = slot === 'fam' ? state.famGroup : state.cmpGroup;
+            if (!grp?.memberToken) return;
+            const targetUserId = b.dataset.uid;
+            const role = b.dataset.nextRole === 'manager' ? 'manager' : 'member';
+            try {
+              await apiJson('/api/groups/set-role', {
+                method: 'POST',
+                body: JSON.stringify({ groupId: grp.groupId, token: grp.memberToken, targetUserId, role }),
+              });
+              if (sockets[slot]?.readyState === WebSocket.OPEN) {
+                sockets[slot].send(JSON.stringify({ type: 'update_policy', targetClientId: targetUserId, role }));
+              }
+              toast(role === 'manager' ? 'Promoted to Manager' : 'Changed to Driver/Member');
+              await pollGroupStatusAndApprovals();
+              renderDialog();
+            } catch (err) { toast(err.message, true); }
+          };
+        });
+        body.querySelectorAll('.cb-remove-btn').forEach(b => {
+          b.onclick = async () => {
+            const grp = slot === 'fam' ? state.famGroup : state.cmpGroup;
+            if (!grp?.memberToken) return;
+            const targetUserId = b.dataset.uid;
+            const targetHandle = b.dataset.handle || 'this member';
+            if (!window.confirm(`Remove ${targetHandle} from ${type}?`)) return;
+            try {
+              await apiJson('/api/groups/leave', {
+                method: 'POST',
+                body: JSON.stringify({ groupId: grp.groupId, token: grp.memberToken, targetUserId }),
+              });
+              if (sockets[slot]?.readyState === WebSocket.OPEN) {
+                sockets[slot].send(JSON.stringify({ type: 'update_policy', kickClientId: targetUserId }));
+              }
+              toast(`Removed ${targetHandle} from ${type}`);
+              await pollGroupStatusAndApprovals();
+              renderDialog();
+            } catch (err) { toast(err.message, true); }
+          };
+        });
         body.querySelectorAll('.cb-approve-btn').forEach(b => {
           b.onclick = () => decideApproval(slot, b.dataset.uid, true);
         });
@@ -1978,6 +2205,34 @@
 
       const closeBtn = $id('cbDialogClose');
       if (closeBtn) closeBtn.onclick = () => $id('cbRadioDialog')?.close();
+
+      // Delegated click handler for FAM/CMP map dot popup buttons so periodic presence
+      // updates calling marker.setPopupContent() can never wipe out button clicks.
+      document.addEventListener('click', ev => {
+        const radioBtn = ev.target?.closest?.('.cb-pin-radio-btn');
+        if (radioBtn) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const slot = radioBtn.dataset.slot === 'fam' ? 'fam' : 'cmp';
+          const clientId = radioBtn.dataset.clientId || '';
+          const handle = radioBtn.dataset.handle || 'Driver';
+          try { map?.closePopup?.(); } catch {}
+          callGroupPeer(slot, clientId, handle);
+          return;
+        }
+        const routeBtn = ev.target?.closest?.('.cb-pin-route-btn');
+        if (routeBtn) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const lat = Number(routeBtn.dataset.lat);
+          const lon = Number(routeBtn.dataset.lon);
+          const handle = routeBtn.dataset.handle || 'Driver';
+          try { map?.closePopup?.(); } catch {}
+          if (Number.isFinite(lat) && Number.isFinite(lon)) {
+            onRouteToPeer?.(lat, lon, handle);
+          }
+        }
+      });
 
       // Periodic GPS & keepalive check (also auto-heals any dropped background FAM/CMP monitor)
       posInterval = setInterval(() => {

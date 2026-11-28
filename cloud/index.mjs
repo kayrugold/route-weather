@@ -2,6 +2,7 @@ import '../assets/provider-worker.js';
 import {handleTomTom, isTomTomEndpoint} from './tomtom.mjs';
 import {handleRoadReports} from './road-reports.mjs';
 import {handleAlabamaRoads} from './alabama-roads.mjs';
+import {handleYtSearch} from './yt-search.mjs';
 export {TripQuota} from './quota.mjs';
 export {RoadReports} from './road-reports.mjs';
 
@@ -14,6 +15,7 @@ export default {
     if (app || url.pathname.startsWith('/api/')) {
       const endpoint = url.pathname.slice(app ? 8 : 4);
       if(endpoint === '/state-road-overlay' && url.searchParams.get('state') === 'AL') return handleAlabamaRoads(request);
+      if (endpoint === '/yt-search') return handleYtSearch(request);
       if (endpoint === '/road-reports') return handleRoadReports(request, env, app);
       if (isTomTomEndpoint(endpoint)) return handleTomTom(request, endpoint, env, app ? 'app' : 'demo');
       if (app || request.method !== 'GET') return new Response(null, {status: 404});

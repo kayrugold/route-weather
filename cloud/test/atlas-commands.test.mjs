@@ -53,6 +53,47 @@ test('parseCommand handles wake-word prefixed and direct commands', () => {
   assert.equal(api.parseCommand('Router open entertainment', { requireWakeWord: true }).action, 'media_show');
   assert.equal(api.parseCommand('Route her open entertainment', { requireWakeWord: true }).action, 'media_show');
   assert.equal(api.parseCommand('Outer exit entertainment', { requireWakeWord: true }).action, 'media_hide');
+
+  // Flexible hands-free road obstruction reporting
+  for (const phrase of [
+    'Router, report debris',
+    'Router tree in the road',
+    'Router object on the highway',
+    'Router gator in the lane',
+    'Router report a hazard ahead',
+  ]) {
+    const cmd = api.parseCommand(phrase, { requireWakeWord: true });
+    assert.equal(cmd?.action, 'report_obstruction', phrase);
+    assert.equal(cmd?.value, 'Debris in road', phrase);
+  }
+  for (const phrase of [
+    'Router, report stopped car',
+    'Router broken down truck on the shoulder',
+    'Router disabled vehicle ahead',
+    'Router car on the shoulder',
+  ]) {
+    const cmd = api.parseCommand(phrase, { requireWakeWord: true });
+    assert.equal(cmd?.action, 'report_obstruction', phrase);
+    assert.equal(cmd?.value, 'Stopped vehicle', phrase);
+  }
+  for (const phrase of [
+    'Router, report crash',
+    'Router accident ahead',
+    'Router report a wreck in the lane',
+  ]) {
+    const cmd = api.parseCommand(phrase, { requireWakeWord: true });
+    assert.equal(cmd?.action, 'report_obstruction', phrase);
+    assert.equal(cmd?.value, 'Crash', phrase);
+  }
+  for (const phrase of [
+    'Router, report blocked road',
+    'Router highway is closed ahead',
+    'Router road blocked',
+  ]) {
+    const cmd = api.parseCommand(phrase, { requireWakeWord: true });
+    assert.equal(cmd?.action, 'report_obstruction', phrase);
+    assert.equal(cmd?.value, 'Road blocked', phrase);
+  }
 });
 
 test('createDispatcher executes registered handlers, multi-hypothesis lists, and wake callback', () => {

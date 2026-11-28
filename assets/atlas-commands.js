@@ -153,6 +153,21 @@
       return { action: 'theme_night', label: 'Night mode' };
     }
 
+    // 4b. Hands-free road obstruction reporting (flexible natural phrasing for drivers)
+    if (/^(?:(?:report|mark|flag|log|drop)\s+(?:a\s+|an\s+)?)?(?:debris|object|something|stuff|tree|downed\s+tree|fallen\s+tree|branch|tire|gator|retread|obstruction|obstacle|hazard)(?:\s+(?:in|on)\s+(?:the\s+)?(?:road|roadway|highway|lane|freeway|interstate))?(?:\s+ahead)?$/.test(lower)) {
+      return { action: 'report_obstruction', value: 'Debris in road', label: 'Report: Debris in road' };
+    }
+    if (/^(?:(?:report|mark|flag|log)\s+(?:a\s+|an\s+)?)?(?:stopped|stalled|disabled|broken\s+down|stranded|abandoned)\s+(?:car|vehicle|truck|semi|rig|auto)(?:\s+(?:on\s+(?:the\s+)?shoulder|in\s+(?:the\s+)?(?:road|lane)))?(?:\s+ahead)?$/.test(lower)
+      || /^(?:(?:report|mark)\s+(?:a\s+)?)?(?:car|truck|vehicle)\s+(?:on\s+(?:the\s+)?shoulder|stopped\s+in\s+(?:the\s+)?(?:road|lane)|broken\s+down)$/.test(lower)) {
+      return { action: 'report_obstruction', value: 'Stopped vehicle', label: 'Report: Stopped vehicle' };
+    }
+    if (/^(?:(?:report|mark|flag|log)\s+(?:a\s+|an\s+)?)?(?:(?:car|truck|traffic)\s+)?(?:crash|accident|wreck|collision|pileup)(?:\s+(?:in\s+(?:the\s+)?(?:road|lane)|ahead))?$/.test(lower)) {
+      return { action: 'report_obstruction', value: 'Crash', label: 'Report: Crash' };
+    }
+    if (/^(?:(?:report|mark|flag|log)\s+(?:a\s+|an\s+)?)?(?:(?:blocked|closed)\s+(?:road|roadway|highway|lane|freeway|interstate)|(?:road|roadway|highway|lane|freeway|interstate)\s+(?:is\s+)?(?:blocked|closed)|(?:road\s+)?closure)(?:\s+ahead)?$/.test(lower)) {
+      return { action: 'report_obstruction', value: 'Road blocked', label: 'Report: Road blocked' };
+    }
+
     // 5. CB Radio channels & controls (Phase 4)
     if (/^(?:open|show|turn\s+on|enable|start)\s+(?:the\s+)?(?:cb|cb\s+radio|radio)$/.test(lower)
       || /^(?:cb|cb\s+radio)\s+on$/.test(lower)) {

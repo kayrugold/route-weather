@@ -125,6 +125,22 @@ function upstreamRequest(path, params) {
     upstream.search = new URLSearchParams({radius: String(radius), returnRoadUse: 'true'});
     return ['reverse', upstream, {lat, lon, radius}];
   }
+  if (path === '/incidents') {
+    const parts = (params.get('bbox') || '').split(',');
+    if (parts.length !== 4) throw Error('Invalid incident bounds.');
+    const [west, south, east, north] = parts.map((part, i) => coordinate(part, i % 2 ? 90 : 180));
+    if (west >= east || south >= north || (east - west) > 2.5 || (north - south) > 2.5) {
+      throw Error('Invalid incident bounds span.');
+    }
+    upstream.pathname = '/traffic/services/5/incidentDetails';
+    upstream.search = new URLSearchParams({
+      bbox: [west, south, east, north].map(v => v.toFixed(4)).join(','),
+      fields: '{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description,code},from,to,roadNumbers,delay,startTime,endTime}}}',
+      language: 'en-US',
+      timeValidityFilter: 'present',
+    });
+    return ['incidents', upstream];
+  }
   const tile = /^\/traffic\/([0-9]{1,2})\/([0-9]{1,5})\/([0-9]{1,5})$/.exec(path);
   if (tile) {
     const [z, x, y] = tile.slice(1).map(Number);
@@ -137,7 +153,7 @@ function upstreamRequest(path, params) {
 }
 
 export function isTomTomEndpoint(path) {
-  return ['/search', '/route', '/nearest-road', '/provider-status'].includes(path) || path.startsWith('/traffic/');
+  return ['/search', '/route', '/nearest-road', '/incidents', '/provider-status'].includes(path) || path.startsWith('/traffic/');
 }
 
 export async function handleTomTom(request, path, env, client, fetchUpstream = globalThis.fetch.bind(globalThis)) {
@@ -216,6 +232,55 @@ export async function handleTomTom(request, path, env, client, fetchUpstream = g
         if (!label || !Number.isFinite(item.position?.lat) || !Number.isFinite(item.position?.lon)) return [];
         return [{lat: item.position.lat, lon: item.position.lon, display_name: label, type: item.type, ...(Number.isFinite(item.dist) ? {distance: item.dist} : {})}];
       }));
+    }
+    if (bucket === 'incidents') {
+      const catNames = {
+        1: 'Collision',
+        2: 'Fog hazard',
+        3: 'Road obstruction / debris',
+        4: 'Heavy rain',
+        5: 'Ice on road',
+        6: 'Major traffic jam',
+        7: 'Lane closure',
+        8: 'Road closure',
+        9: 'Road work',
+        10: 'High wind hazard',
+        11: 'Flooding',
+        14: 'Stopped / broken down vehicle',
+      };
+      const items = (data.incidents || []).flatMap(inc => {
+        const props = inc?.properties || {};
+        const cat = Number(props.iconCategory || 0);
+        // Skip minor routine traffic jams so map stays focused on real obstacles/hazards
+        if (cat === 6 && Number(props.magnitudeOfDelay || 0) < 3) return [];
+        const geom = inc?.geometry;
+        let pt = null, endPt = null;
+        if (geom?.type === 'Point' && Array.isArray(geom.coordinates)) {
+          pt = geom.coordinates;
+        } else if (geom?.type === 'LineString' && Array.isArray(geom.coordinates) && geom.coordinates.length) {
+          pt = geom.coordinates[0];
+          endPt = geom.coordinates[geom.coordinates.length - 1];
+        }
+        if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return [];
+        const eventDesc = (props.events || []).map(e => e?.description).filter(Boolean).join('; ');
+        const title = eventDesc || catNames[cat] || 'Road hazard';
+        const roads = Array.isArray(props.roadNumbers) && props.roadNumbers.length ? props.roadNumbers.join('/') : '';
+        const span = [props.from, props.to].filter(Boolean).join(' to ');
+        const place = [roads, span].filter(Boolean).join(' · ');
+        return [{
+          lon: Number(pt[0]),
+          lat: Number(pt[1]),
+          ...(endPt && Number.isFinite(endPt[0]) && Number.isFinite(endPt[1]) ? {endLon: Number(endPt[0]), endLat: Number(endPt[1])} : {}),
+          title,
+          description: catNames[cat] && eventDesc && !eventDesc.toLowerCase().includes(catNames[cat].toLowerCase()) ? catNames[cat] : '',
+          place,
+          source: 'TomTom Live',
+          type: cat === 8 ? 'closure' : 'incident',
+          iconCategory: cat,
+          updated: Date.now(),
+        }];
+      });
+      return json({items});
     }
     if (bucket === 'reverse') {
       const result = data.addresses?.[0];
