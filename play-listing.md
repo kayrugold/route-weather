@@ -28,9 +28,11 @@ Route Atlas: GPS & Weather is an independent application developed by Andy's Dev
 
 OFFICIAL GOVERNMENT DATA SOURCES:
 • Weather forecasts, radar, and emergency alerts: National Weather Service / NOAA — https://www.weather.gov and https://www.noaa.gov
-• California road conditions, chain controls, closures, cameras, and truck network: Caltrans QuickMap / Caltrans — https://quickmap.dot.ca.gov and https://dot.ca.gov
-• State DOT traveler information and toll directories: Federal Highway Administration (FHWA) — https://highways.fhwa.dot.gov/traffic-info
+• National state DOT traveler & toll directories: Federal Highway Administration (FHWA) — https://highways.fhwa.dot.gov/traffic-info and https://data.transportation.gov
 • Wildfire perimeters and incident reports: National Interagency Fire Center (NIFC) — https://www.nifc.gov
+• Active state & provincial DOT feeds (26 jurisdictions):
+  AL: https://algotraffic.com (ALDOT: https://www.dot.state.al.us) | AZ: https://www.az511.gov | CA: https://quickmap.dot.ca.gov (Caltrans: https://dot.ca.gov) | DE: https://deldot.gov/map | FL: https://fl511.com | ID: https://511.idaho.gov | IN: https://511in.org | IA: https://www.511ia.org | KS: https://www.kandrive.gov | KY: https://goky.ky.gov | LA: https://www.511la.org | MD: https://chart.maryland.gov | MN: https://511mn.org | MS: https://www.mdottraffic.com | MO: https://traveler.modot.org/map | NJ: https://www.511nj.org | ND: https://travel.dot.nd.gov | OK: https://www.oktraffic.org | OR: https://www.tripcheck.com | SD: https://www.sd511.org | TN: https://smartway.tn.gov/traffic | TX: https://drivetexas.org (TxDOT: https://www.txdot.gov) | WA: https://wsdot.com/travel/real-time/roadconditions | WI: https://511wi.gov | BC: https://www.drivebc.ca | QC: https://www.quebec511.info
+• Mexico federal portals: CAPUFE (https://www.gob.mx/capufe) & SICT (https://www.gob.mx/sct)
 
 ADVISORY NOTICE:
 Route Atlas uses standard driving and community OpenStreetMap data. It does not guarantee commercial truck height, weight, hazmat, or bridge restrictions—always obey posted signs and verify restrictions with a dedicated commercial truck GPS. Live forecasts, traffic, and road feeds depend on internet coverage and provider availability.
