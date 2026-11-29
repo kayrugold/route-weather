@@ -86,6 +86,14 @@ export class RadioRoom extends DurableObject {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
+    // Close any stale/duplicate socket for the same clientId in this room so counts stay exact
+    for (const oldWs of this.ctx.getWebSockets()) {
+      const oldMeta = this.getMeta(oldWs);
+      if (oldMeta?.clientId === clientId) {
+        try { oldWs.close(1000, 'replaced'); } catch {}
+      }
+    }
+
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
       clientId,
@@ -458,21 +466,27 @@ export class RadioRoom extends DurableObject {
       const isFam = groupType === 'FAM';
       const attachedVis = !isFam ? metas.find(({meta}) => meta.pinVisibility === 'managers')?.meta.pinVisibility : null;
       const vis = !isFam && (this.roomPinVisibility || attachedVis) === 'managers' ? 'managers' : 'all';
-      const onlineIds = metas.map(({meta}) => meta.clientId);
-      const onlineSet = new Set(onlineIds);
-      const pins = metas
-        .filter(({meta}) => meta.sharePin && Number.isFinite(meta.lat) && Number.isFinite(meta.lon))
-        .map(({meta}) => ({
-          clientId: meta.clientId,
-          handle: meta.handle,
-          role: meta.role || 'member',
-          lat: meta.lat,
-          lon: meta.lon,
-          heading: meta.heading,
-          speedMph: meta.speedMph,
-          updatedAt: meta.lastSeen,
-          online: true,
-        }));
+      const uniqueIds = [...new Set(metas.map(({meta}) => meta.clientId).filter(Boolean))];
+      const onlineSet = new Set(uniqueIds);
+      const pinByClient = new Map();
+      for (const {meta} of metas) {
+        if (!meta.sharePin || !Number.isFinite(meta.lat) || !Number.isFinite(meta.lon)) continue;
+        const prev = pinByClient.get(meta.clientId);
+        if (!prev || (meta.lastSeen || 0) >= (prev.updatedAt || 0)) {
+          pinByClient.set(meta.clientId, {
+            clientId: meta.clientId,
+            handle: meta.handle,
+            role: meta.role || 'member',
+            lat: meta.lat,
+            lon: meta.lon,
+            heading: meta.heading,
+            speedMph: meta.speedMph,
+            updatedAt: meta.lastSeen,
+            online: true,
+          });
+        }
+      }
+      const pins = [...pinByClient.values()];
       if (isFam && this.famLastPins) {
         const maxAgeMs = 7 * 24 * 3600 * 1000;
         for (const saved of Object.values(this.famLastPins)) {
@@ -489,8 +503,9 @@ export class RadioRoom extends DurableObject {
           channelId,
           groupType,
           pinVisibility: vis,
-          nearbyCount: Math.max(0, metas.length - 1),
-          onlineIds: onlineIds.filter(id => id !== meta.clientId),
+          onlineCount: uniqueIds.length,
+          nearbyCount: Math.max(0, uniqueIds.length - 1),
+          onlineIds: uniqueIds.filter(id => id !== meta.clientId),
           peers: canSeePins ? pins.filter(p => p.clientId !== meta.clientId) : [],
         });
       }

@@ -19,7 +19,7 @@ See what the weather and road conditions will be when you actually reach each pa
 • Arrival-time route weather: precipitation, wind, gusts, visibility, temperature, and live radar.
 • Downloadable offline maps, offline routing, and offline address search for driving through no-signal corridors.
 • Severe & extreme weather alerts plotted on the map with priority voice warnings when your route or location is impacted.
-• State DOT road reports, chain controls, closures, weigh stations, truck stops, low-clearance advisories, and live traffic where coverage is available.
+• State DOT road reports, chain controls, closures, weigh stations, truck stops, low-clearance advisories, and live traffic where coverage is available (early release: live DOT road-work and incident feeds are actively expanding across all continental US states, Canadian provinces, and Mexican districts, with official agency source links updated as new feeds are added).
 • Hands-free embedded "Router" voice commands and offline neural voices so you can set destinations, toggle radar, control media, and check alerts without taking your hands off the wheel.
 • Atlas CB Radio with public channels, private Family (FAM) and Company (CMP) invite-code channels, and NOAA Weather Radio on WX.
 
@@ -41,4 +41,4 @@ Open-source GPLv3 components and source archives: https://github.com/kayrugold/r
 
 ## Release notes
 
-v0.35: Added Atlas CB Radio (CH 17, CH 19, custom channels, private FAM & CMP invite-code channels, and NOAA Weather Radio on WX), Supertonic offline neural voices (Ryan & Amy), Caltrans Truck Network layer, faster CA QuickMap rendering, improved offline/weak-signal failover, and updated official government source disclosures and privacy documentation.
+v0.36: Added live OpenStreetMap preview for Places & Services layers (Rest Areas, Hospitals, Police/Patrol, Auto & Truck Repair) in browser/no-package mode, exact active-member online count on FAM & CMP CB channels, non-interrupting CB call alerts with replay, persistent FAM member pins, Supertonic offline neural voices, faster CA QuickMap rendering, and full official government source disclosures and privacy documentation.

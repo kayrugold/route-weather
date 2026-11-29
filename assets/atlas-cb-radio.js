@@ -633,15 +633,20 @@
       if (!msg || !msg.type) return;
       switch (msg.type) {
         case 'presence': {
-          nearbyCounts[slot] = Number(msg.nearbyCount || 0);
           if (slot === 'cmp' || slot === 'fam') {
             if (Array.isArray(msg.onlineIds)) groupOnlineIds[slot] = new Set(msg.onlineIds);
+            const activeCount = Number.isFinite(Number(msg.onlineCount))
+              ? Number(msg.onlineCount)
+              : (Array.isArray(msg.onlineIds) ? msg.onlineIds.length + 1 : Number(msg.nearbyCount || 0) + 1);
+            nearbyCounts[slot] = activeCount;
             if (Array.isArray(msg.peers)) {
               groupPeers[slot] = msg.peers;
               if (msg.pinVisibility) groupPinVisibility[slot] = msg.pinVisibility;
               renderGroupPins();
             }
             if ($id('cbRadioDialog')?.open && activeDialogTab === slot) renderDialog();
+          } else {
+            nearbyCounts[slot] = Number(msg.nearbyCount || 0);
           }
           syncStripUi();
           break;
