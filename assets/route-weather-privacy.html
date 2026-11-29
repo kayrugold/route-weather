@@ -3,30 +3,51 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Route Weather Privacy Policy | Andy’s Dev Studio</title>
+  <title>Route Atlas: GPS &amp; Weather — Privacy Policy &amp; Disclaimers | Andy’s Dev Studio</title>
   <style>
-    :root{color-scheme:dark}body{margin:0;background:#10181e;color:#e7eff3;font:16px/1.65 system-ui,sans-serif}main{max-width:740px;margin:auto;padding:40px 24px 64px}h1,h2{line-height:1.2}h2{margin-top:2rem}a{color:#8ed4ff}
+    :root{color-scheme:dark}body{margin:0;background:#10181e;color:#e7eff3;font:16px/1.65 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:40px 24px 64px}h1,h2{line-height:1.25}h2{margin-top:2rem}a{color:#8ed4ff}.notice{background:#162531;border:1px solid #355268;border-left:4px solid #6ee7ed;border-radius:8px;padding:14px 16px;margin:18px 0}.notice strong{color:#fff}ul{padding-left:20px}li{margin:6px 0}
   </style>
 </head>
 <body><main>
-  <a href="https://andysdevstudio.pages.dev">Andy’s Dev Studio</a>
-  <h1>Route Weather Privacy Policy</h1>
-  <p>November 23, 2026 · This policy applies to Route Weather for Android and its browser demo. Andy’s Dev Studio operates both versions. Route Weather does not require a studio account.</p>
+  <a href="https://andysdevstudio.pages.dev/#route-weather">← Andy’s Dev Studio · Route Atlas</a>
+  <h1>Route Atlas: GPS &amp; Weather — Privacy Policy &amp; Government Data Disclaimer</h1>
+  <p>Updated November 29, 2026 · This dedicated policy applies to <strong>Route Atlas: GPS &amp; Weather</strong> (package <code>com.andysdevstudio.routeweather</code>) for Android and its browser demo at <a href="https://route-weather.andy-596.workers.dev/">route-weather.andy-596.workers.dev</a>, both operated independently by <strong>Andy’s Dev Studio</strong> (Andy Davis). No studio account is required, and we do not sell your data or run advertising trackers.</p>
 
-  <h2>Location and trip information</h2>
-  <p>Route Weather asks for location access on startup to center the map on your blue location dot, and when you choose a GPS feature. It uses your location, speed and heading to follow your drive and provide directions. You can deny or revoke location permission and enter a start and destination manually. Address and business queries, the search area when finding nearby places, and route coordinates go to the Route Weather service and TomTom to find places and draw routes. Weather and road features may send coordinates or a map area to the relevant providers, including NOAA and the National Weather Service, Iowa State University’s Iowa Environmental Mesonet, transportation agencies, and wildfire services. Route elevation requests send terrain tile coordinates to the terrain data host. Map and traffic tile requests reveal the area being viewed to the respective map or traffic provider.</p>
+  <div class="notice">
+    <strong>Non-Government Affiliation Disclaimer:</strong> Route Atlas: GPS &amp; Weather is an independent third-party application built by Andy’s Dev Studio. It is <strong>not affiliated with, endorsed by, or representing</strong> NOAA, the National Weather Service (NWS), Caltrans, the Federal Highway Administration (FHWA), the National Interagency Fire Center (NIFC), or any federal, state, or local government entity. Public government feeds are displayed as-is for driver convenience without modification; always verify critical alerts and road restrictions with official sources and obey posted signs.
+  </div>
 
-  <h2>Shared road reports</h2>
-  <p>When you submit an obstruction report, Route Weather sends its type and GPS location to the Route Weather service. Other users can see the report’s location, type, and time. Road Ahead sends a nearby search location to look up shared reports. A random identifier saved on your device is sent with submissions and confirmations. The service stores a hashed version to count one vote per installation and let reporters clear their own reports. Reports and votes expire after 90 minutes or become hidden earlier when cleared. Offline submissions are skipped.</p>
+  <h2>Official government data sources</h2>
+  <p>Weather alerts, forecasts, road reports, and wildfire layers in Route Atlas are retrieved directly from public government data services. You can verify information directly at the official agency websites:</p>
+  <ul>
+    <li><strong>Weather forecasts, radar &amp; emergency alerts:</strong> National Weather Service / NOAA — <a href="https://www.weather.gov" target="_blank" rel="noopener noreferrer">https://www.weather.gov</a> &amp; <a href="https://www.noaa.gov" target="_blank" rel="noopener noreferrer">https://www.noaa.gov</a></li>
+    <li><strong>California road conditions, chain controls, closures, cameras &amp; truck network:</strong> Caltrans QuickMap / California DOT — <a href="https://quickmap.dot.ca.gov" target="_blank" rel="noopener noreferrer">https://quickmap.dot.ca.gov</a> &amp; <a href="https://dot.ca.gov" target="_blank" rel="noopener noreferrer">https://dot.ca.gov</a></li>
+    <li><strong>State DOT traveler &amp; toll directories:</strong> Federal Highway Administration (FHWA) — <a href="https://highways.fhwa.dot.gov/traffic-info" target="_blank" rel="noopener noreferrer">https://highways.fhwa.dot.gov/traffic-info</a></li>
+    <li><strong>Wildfire perimeters &amp; reported incidents:</strong> National Interagency Fire Center (NIFC) — <a href="https://www.nifc.gov" target="_blank" rel="noopener noreferrer">https://www.nifc.gov</a></li>
+  </ul>
+
+  <h2>Permissions we use and why (data minimization)</h2>
+  <p>Unlike Andy’s Dev Studio’s purely offline utility apps, a live GPS navigation and weather app requires specific device permissions to function. Route Atlas only requests and uses what is strictly necessary for the features you enable:</p>
+  <ul>
+    <li><strong>Location (GPS):</strong> Requested to show your live position dot, calculate routes from your current location, announce turn-by-turn directions, check nearby weather alerts, and (only if you opt in) share your live pin inside a private Family (FAM) or Company (CMP) CB channel. You may deny location permission and enter start/destination addresses manually.</li>
+    <li><strong>Microphone (Audio):</strong> Used only when you activate hands-free/tap <em>Router</em> voice commands or press Push-To-Talk (PTT) on Atlas CB Radio. On Android, the wake-word engine runs locally on your device. Live CB voice audio is relayed in real time to listeners on your active channel and is not permanently archived on our servers.</li>
+    <li><strong>Network / Internet:</strong> Used to fetch live routing, traffic, forecasts, DOT feeds, and optional offline map downloads. Downloaded offline maps, offline routing, and offline neural voice guidance work without an internet connection.</li>
+  </ul>
+
+  <h2>Location, routing, and third-party providers</h2>
+  <p>Address searches, place queries, and online route coordinates are sent to the Route Weather service and TomTom (when online) to calculate routes and show traffic. Weather, road, terrain, and map requests send only the coordinates or map viewport needed to retrieve that data from the relevant provider (NOAA/NWS, Iowa State IEM, state DOTs, NIFC, OpenStreetMap/OpenFreeMap, and TomTom). Each provider processes requests under its own privacy terms.</p>
+
+  <h2>Shared road reports &amp; Atlas CB Radio</h2>
+  <p>When you submit a road obstruction report, Route Atlas sends the hazard type and GPS coordinates to the Route Weather service; reports expire automatically after 90 minutes. A random per-install identifier (stored as a hash on the server) prevents duplicate votes and lets you clear your own report.</p>
+  <p>If you opt into Atlas CB Radio, your chosen CB handle, active channel, and (for range filtering or optional FAM/CMP map pins) GPS coordinates are transmitted to the Atlas Radio relay service. Private FAM and CMP groups use invite codes and owner/manager approval; FAM groups retain a member’s last known pin so family members can see each other’s last location unless pin sharing is turned off or the member leaves the group.</p>
 
   <h2>Information stored on your device</h2>
-  <p>Route Weather saves trip details, recent destinations, downloaded map data, and preferences locally so you can reuse them. A personal TomTom traffic key, if you choose to enter one, is stored locally and sent to TomTom when that option is used. It is not required for the app’s shared traffic service. Android voice guidance uses an installed offline English speech voice. For voice destination search, your Android or browser speech recognition provider may process your audio. Route Weather receives the recognized text and uses it for search. Browser spoken directions use the browser’s configured speech service.</p>
-  <p>Use <strong>About &amp; sources → Clear saved trip</strong> to clear the saved trip. You can remove a personal key in <strong>Traffic setup</strong>. To remove all app data, including recent destinations, downloaded map data, and preferences, clear Route Weather’s storage in Android settings or clear site data for the browser demo.</p>
+  <p>Trip details, recent destinations, downloaded offline map packages, voice preferences, and optional personal TomTom keys are stored locally on your device. Use <strong>Menu → About &amp; sources → Clear saved trip</strong> to erase your current trip, or clear app/site storage in Android or browser settings to remove all local data.</p>
 
-  <h2>Service operation and outside links</h2>
-  <p>The app uses HTTPS for its service requests. Cloudflare hosts the Route Weather service and may process network and request information to operate the service and enforce limits. The service stores aggregate monthly request counts for quota management and does not maintain a server-side trip history. Providers process requests under their own privacy terms. Scanner and radio links open third-party services, which may have their own privacy practices. If you contact Andy’s Dev Studio, we use the information you send to respond and handle your request.</p>
+  <h2>Service operation</h2>
+  <p>All service traffic uses HTTPS/WSS. Cloudflare hosts the Route Weather and Atlas Radio services and stores only aggregate request counts for quota management—we do not maintain a server-side history of your trips or sell any personal information.</p>
 
   <h2>Contact</h2>
-  <p>For privacy questions or requests to delete information you sent us, email <a href="mailto:andys.dev.studio@gmail.com">Andy’s Dev Studio</a>.</p>
+  <p>For privacy questions, compliance inquiries, or deletion requests, email <a href="mailto:andys.dev.studio@gmail.com">andys.dev.studio@gmail.com</a> (Andy’s Dev Studio).</p>
 </main></body>
 </html>

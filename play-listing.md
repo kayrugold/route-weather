@@ -1,40 +1,44 @@
-# Route Weather · Google Play listing draft
+# Route Atlas: GPS & Weather · Google Play Listing (Policy-Compliant)
 
-**App name:** Route Weather  
+**App name:** Route Atlas: GPS & Weather  
 **Package:** `com.andysdevstudio.routeweather`  
 **US price:** $9.99 one-time purchase  
 **Category:** Maps & Navigation  
 **Support:** andys.dev.studio@gmail.com  
-**Website:** https://andysdevstudio.pages.dev/route-weather.html  
+**Website:** https://andysdevstudio.pages.dev/#route-weather  
 **Privacy policy:** https://route-weather.andy-596.workers.dev/route-weather-privacy.html
 
 ## Short description
 
-Plan a drive around weather, road conditions, and live traffic.
+Plan your drive around arrival-time weather, road conditions, and offline maps.
 
-## Full description
+## Full description (copy & paste directly into Google Play Console)
 
-Try Route Weather in your browser before buying: https://route-weather.andy-596.workers.dev/
+See what the weather and road conditions will be when you actually reach each part of your drive. Enter a start and destination, set your departure time, and Route Atlas shows arrival-time forecasts along your entire route.
 
-See what the weather is likely to be when you reach each part of your drive. Enter a start and destination, set your departure time, and Route Weather shows forecasts along the route at your estimated arrival times.
+• Arrival-time route weather: precipitation, wind, gusts, visibility, temperature, and live radar.
+• Downloadable offline maps, offline routing, and offline address search for driving through no-signal corridors.
+• Severe & extreme weather alerts plotted on the map with priority voice warnings when your route or location is impacted.
+• State DOT road reports, chain controls, closures, weigh stations, truck stops, low-clearance advisories, and live traffic where coverage is available.
+• Hands-free embedded "Router" voice commands and offline neural voices so you can set destinations, toggle radar, control media, and check alerts without taking your hands off the wheel.
+• Atlas CB Radio with public channels, private Family (FAM) and Company (CMP) invite-code channels, and NOAA Weather Radio on WX.
 
-• See precipitation, wind, visibility and temperature along your drive.  
-• Follow your GPS and turn on spoken directions when you want them.  
-• Check radar, weather forecasts and available state road reports.  
-• Toggle live traffic to see current speeds where coverage is available.
+DISCLAIMER — INDEPENDENT THIRD-PARTY APP:
+Route Atlas: GPS & Weather is an independent application developed by Andy's Dev Studio. It is NOT affiliated with, endorsed by, or representing NOAA, the National Weather Service (NWS), Caltrans, the Federal Highway Administration (FHWA), the National Interagency Fire Center (NIFC), or any other federal, state, or local government entity. Public government feeds are displayed as-is for convenience without modification. Always verify critical weather alerts and road restrictions directly with official government sources and obey all posted signs.
 
-Plan a trip by entering an address or town, using GPS for your starting point, or dropping a map pin. If you’re looking for a particular restaurant or business, look up the address first and enter it in the planner.
+OFFICIAL GOVERNMENT DATA SOURCES:
+• Weather forecasts, radar, and emergency alerts: National Weather Service / NOAA — https://www.weather.gov and https://www.noaa.gov
+• California road conditions, chain controls, closures, cameras, and truck network: Caltrans QuickMap / Caltrans — https://quickmap.dot.ca.gov and https://dot.ca.gov
+• State DOT traveler information and toll directories: Federal Highway Administration (FHWA) — https://highways.fhwa.dot.gov/traffic-info
+• Wildfire perimeters and incident reports: National Interagency Fire Center (NIFC) — https://www.nifc.gov
 
-Route Weather uses standard driving routes. It does not check truck height, weight or access restrictions, and spoken directions do not automatically reroute you. Forecasts and road information depend on coverage, your connection and provider availability. Live traffic has usage limits. If traffic is temporarily unavailable, you can still plan routes and check forecasts.
+ADVISORY NOTICE:
+Route Atlas uses standard driving and community OpenStreetMap data. It does not guarantee commercial truck height, weight, hazmat, or bridge restrictions—always obey posted signs and verify restrictions with a dedicated commercial truck GPS. Live forecasts, traffic, and road feeds depend on internet coverage and provider availability.
 
-Built by Andy’s Dev Studio. I’d like to hear how you use Route Weather on the road, what you found confusing, and what would make it more useful. Send feedback to andys.dev.studio@gmail.com.
-
-Download the GPLv3 source code for this release at https://github.com/kayrugold/route-weather/archive/refs/tags/v0.21.zip
+Built by Andy's Dev Studio. Privacy policy & permissions details: https://route-weather.andy-596.workers.dev/route-weather-privacy.html
+Questions or feedback? Email andys.dev.studio@gmail.com.
+Open-source GPLv3 components and source archives: https://github.com/kayrugold/route-weather
 
 ## Release notes
 
-v0.35: Added Atlas CB Radio (live real-time voice on CH 17, CH 19, custom side channels, private FAM & CMP invite-code channels with 1-tap approval, live CMP fleet pins on the map, Smart Queue priority controls, and Atlas NOAA Weather Radio on WX), automatic off-route rerouting from live GPS, 10–30 mile Road Ahead CHP/DOT look-ahead, and hands-free "Router" voice commands including YouTube search.
-
-## Before submission
-
-Confirm the public project and privacy URLs. Upload the signed Android App Bundle and enroll in Play App Signing with Google managing the distribution key. Complete the Data safety, content rating and app content forms using the actual behavior of this build. Review third-party licenses and confirm distribution obligations are met. Select the intended availability and verify the US price.
+v0.35: Added Atlas CB Radio (CH 17, CH 19, custom channels, private FAM & CMP invite-code channels, and NOAA Weather Radio on WX), Supertonic offline neural voices (Ryan & Amy), Caltrans Truck Network layer, faster CA QuickMap rendering, improved offline/weak-signal failover, and updated official government source disclosures and privacy documentation.
