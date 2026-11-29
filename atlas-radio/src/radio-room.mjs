@@ -86,14 +86,6 @@ export class RadioRoom extends DurableObject {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
-    // Close any stale/duplicate socket for the same clientId in this room so counts stay exact
-    for (const oldWs of this.ctx.getWebSockets()) {
-      const oldMeta = this.getMeta(oldWs);
-      if (oldMeta?.clientId === clientId) {
-        try { oldWs.close(1000, 'replaced'); } catch {}
-      }
-    }
-
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
       clientId,
