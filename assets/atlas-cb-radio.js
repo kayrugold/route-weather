@@ -91,8 +91,9 @@
       handle: 'Driver-' + Math.floor(1000 + Math.random() * 9000),
       userId: randomId('drv'),
       rogerBeep: true,
-      autoBreakIn: true,
-      bgCallMode: 'queue', // 'queue' | 'alert' | 'breakin'
+      autoBreakIn: false,
+      bgCallMode: 'alert', // 'alert' (default: beep + pulsing LED, never interrupt) | 'queue' | 'breakin'
+      bgCallModeUserSet: false,
       privatePriority: 'FAM', // 'FAM' | 'CMP'
       wxInterrupt: false, // false = Tone + Flash LED Only (default), true = Interrupt & Speak
       muted: false,
@@ -104,7 +105,9 @@
     };
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-      return { ...defaults, ...saved };
+      const merged = { ...defaults, ...saved };
+      if (!saved.bgCallModeUserSet) merged.bgCallMode = 'alert';
+      return merged;
     } catch {
       return defaults;
     }
@@ -122,6 +125,7 @@
         rogerBeep: state.rogerBeep,
         autoBreakIn: state.autoBreakIn,
         bgCallMode: state.bgCallMode,
+        bgCallModeUserSet: Boolean(state.bgCallModeUserSet),
         privatePriority: state.privatePriority,
         wxInterrupt: state.wxInterrupt,
         muted: state.muted,
@@ -145,6 +149,7 @@
     let nearbyCounts = { pub: 0, fam: 0, cmp: 0 };
     let connectedFlags = { pub: false, fam: false, cmp: false };
     let groupPeers = { fam: [], cmp: [] };
+    let groupOnlineIds = { fam: new Set(), cmp: new Set() };
     let groupPinVisibility = { fam: 'all', cmp: 'all' };
     let groupMyRole = { fam: 'member', cmp: 'member' };
     let peerLayerGroup = typeof L !== 'undefined' ? L.layerGroup() : null;
@@ -523,6 +528,7 @@
       }
       if (slot === 'cmp' || slot === 'fam') {
         groupPeers[slot] = [];
+        groupOnlineIds[slot] = new Set();
         renderGroupPins();
       }
     }
@@ -628,10 +634,14 @@
       switch (msg.type) {
         case 'presence': {
           nearbyCounts[slot] = Number(msg.nearbyCount || 0);
-          if ((slot === 'cmp' || slot === 'fam') && Array.isArray(msg.peers)) {
-            groupPeers[slot] = msg.peers;
-            if (msg.pinVisibility) groupPinVisibility[slot] = msg.pinVisibility;
-            renderGroupPins();
+          if (slot === 'cmp' || slot === 'fam') {
+            if (Array.isArray(msg.onlineIds)) groupOnlineIds[slot] = new Set(msg.onlineIds);
+            if (Array.isArray(msg.peers)) {
+              groupPeers[slot] = msg.peers;
+              if (msg.pinVisibility) groupPinVisibility[slot] = msg.pinVisibility;
+              renderGroupPins();
+            }
+            if ($id('cbRadioDialog')?.open && activeDialogTab === slot) renderDialog();
           }
           syncStripUi();
           break;
@@ -691,7 +701,7 @@
             } else if (isPrivate) {
               flashLed(slot);
               playRadioTone(slot === 'cmp' ? 'rx_break_cmp' : 'rx_break');
-              const mode = state.bgCallMode || 'queue';
+              const mode = state.bgCallMode || 'alert';
               if (mode === 'breakin') {
                 livePlayback = !txActive;
               } else if (mode === 'queue') {
@@ -1197,19 +1207,24 @@
         activeIds.add(markerKey);
         const hasHeading = Number.isFinite(peer.heading);
         const heading = hasHeading ? Math.round(peer.heading) : 0;
-        const speedTxt = Number.isFinite(peer.speedMph) && peer.speedMph >= 2 ? `${Math.round(peer.speedMph)} mph` : 'Stopped';
+        const isOfflinePin = peer.online === false;
+        const speedTxt = isOfflinePin
+          ? 'Last known location'
+          : (Number.isFinite(peer.speedMph) && peer.speedMph >= 2 ? `${Math.round(peer.speedMph)} mph` : 'Stopped');
         const distMi = myGps ? haversineMiles(myGps.lat, myGps.lon, peer.lat, peer.lon) : null;
         const distTxt = distMi !== null ? `${distMi < 1 ? '<1' : Math.round(distMi)} mi away` : '';
         const ageSec = peer.updatedAt ? Math.max(0, Math.round((Date.now() - peer.updatedAt) / 1000)) : null;
-        const ageTxt = ageSec !== null ? (ageSec < 60 ? `${ageSec}s ago` : `${Math.round(ageSec / 60)}m ago`) : '';
+        const ageTxt = ageSec !== null
+          ? (ageSec < 60 ? `${ageSec}s ago` : ageSec < 3600 ? `${Math.round(ageSec / 60)}m ago` : `${Math.round(ageSec / 3600)}h ago`)
+          : '';
         const roleTag = peer.role === 'owner' ? 'Owner' : peer.role === 'manager' ? 'Manager' : (isFam ? 'Family' : 'Driver');
 
         const icon = L.divIcon({
           className: 'cb-truck-pin',
           iconSize: [34, 34],
           iconAnchor: [17, 14],
-          html: `<div class="cb-truck-badge">
-            ${hasHeading ? `<div class="cb-truck-arrow ${dotCls}" style="transform:rotate(${heading}deg)">▲</div>` : ''}
+          html: `<div class="cb-truck-badge" style="${isOfflinePin ? 'opacity:0.72' : ''}">
+            ${hasHeading && !isOfflinePin ? `<div class="cb-truck-arrow ${dotCls}" style="transform:rotate(${heading}deg)">▲</div>` : ''}
             <div class="cb-truck-dot ${dotCls}"></div>
             <span class="cb-truck-name ${dotCls}">${escHtml(peer.handle)}</span>
           </div>`,
@@ -1802,26 +1817,29 @@
         : '';
 
       const peers = groupPeers[slot] || [];
+      const onlineSet = groupOnlineIds[slot] || new Set();
       const peerById = new Map(peers.map(p => [p.clientId, p]));
       const myGps = getGps?.();
       const shareChecked = type === 'CMP' ? state.shareCmpPin : state.shareFamPin;
       const myRole = groupMyRole[slot] || grp.role || 'member';
       const isOwner = myRole === 'owner';
       const isManager = myRole === 'manager';
-      const vis = groupPinVisibility[slot] === 'managers' ? 'managers' : 'all';
+      const vis = type === 'CMP' && groupPinVisibility[slot] === 'managers' ? 'managers' : 'all';
       const pinLabel = type === 'CMP'
         ? `Share my truck pin on map (${peers.length} other truck${peers.length === 1 ? '' : 's'} visible)`
         : `Share my green pin on FAM map (${peers.length} other member${peers.length === 1 ? '' : 's'} visible)`;
       const sharePinHtml = `<label class="cb-toggle-row"><input type="checkbox" id="cbSharePinChk" ${shareChecked ? 'checked' : ''}> ${pinLabel}</label>`;
-      const ownerVisHtml = isOwner
-        ? `<div class="cb-stack" style="margin-top:6px">
-            <label for="cbPinVisSelect" class="cb-muted">Who can see ${type} pins on the map</label>
-            <select id="cbPinVisSelect">
-              <option value="all" ${vis === 'all' ? 'selected' : ''}>All approved ${type === 'CMP' ? 'fleet members' : 'family members'}</option>
-              <option value="managers" ${vis === 'managers' ? 'selected' : ''}>Owner &amp; Managers only</option>
-            </select>
-          </div>`
-        : (vis === 'managers' ? `<small class="cb-muted">Pin visibility is set to Owner &amp; Managers only.</small>` : '');
+      const ownerVisHtml = type === 'CMP'
+        ? (isOwner
+          ? `<div class="cb-stack" style="margin-top:6px">
+              <label for="cbPinVisSelect" class="cb-muted">Who can see CMP pins on the map</label>
+              <select id="cbPinVisSelect">
+                <option value="all" ${vis === 'all' ? 'selected' : ''}>All approved fleet members</option>
+                <option value="managers" ${vis === 'managers' ? 'selected' : ''}>Owner &amp; Managers only</option>
+              </select>
+            </div>`
+          : (vis === 'managers' ? `<small class="cb-muted">Pin visibility is set to Owner &amp; Managers only (CB voice still connects all coworkers).</small>` : ''))
+        : '';
       const fitAllBtnHtml = peers.length
         ? `<button type="button" id="cbFitAllPinsBtn" style="margin-top:6px;width:100%">🗺 Fit All on Map (${peers.length})</button>`
         : '';
@@ -1848,11 +1866,19 @@
           <h3>Approved Members (${members.length || 1})</h3>
           <div class="cb-member-list">
             ${(members.length ? members : [{ handle: state.handle, role: grp.role, user_id: state.userId }]).map(m => {
+              const isSelf = m.user_id && m.user_id === state.userId;
+              const isOnline = isSelf ? connectedFlags[slot] : onlineSet.has(m.user_id);
               const peer = m.user_id ? peerById.get(m.user_id) : null;
               const distMi = peer && myGps && Number.isFinite(peer.lat) && Number.isFinite(peer.lon)
                 ? haversineMiles(myGps.lat, myGps.lon, peer.lat, peer.lon)
                 : null;
               const distTag = distMi !== null ? ` <small class="cb-muted">· ${distMi < 1 ? '<1' : Math.round(distMi)} mi</small>` : '';
+              const statusDot = isOnline
+                ? `<span title="Online" style="color:#4ade80;margin-right:4px">●</span>`
+                : `<span title="Offline" style="color:#64748b;margin-right:4px">○</span>`;
+              const callBtn = !isSelf && isOnline && m.user_id
+                ? `<button type="button" class="cb-call-member-btn" data-uid="${escHtml(m.user_id)}" data-handle="${escHtml(m.handle)}" title="Call ${escHtml(m.handle)} on ${type}" style="min-height:30px;padding:2px 8px;font-size:12px">📻 Call</button>`
+                : '';
               const locateBtn = peer && Number.isFinite(peer.lat) && Number.isFinite(peer.lon)
                 ? `<button type="button" class="cb-locate-btn" data-uid="${escHtml(m.user_id)}" title="Zoom to ${escHtml(m.handle)} on map" style="min-height:30px;padding:2px 8px;font-size:12px">📍</button>`
                 : '';
@@ -1867,8 +1893,8 @@
                 ? `<button type="button" class="cb-remove-btn" data-uid="${escHtml(m.user_id)}" data-handle="${escHtml(m.handle)}" title="Remove ${escHtml(m.handle)}" style="min-height:30px;padding:2px 8px;font-size:11px;color:#fca5a5;border-color:rgba(248,113,113,0.45)">✕</button>`
                 : '';
               return `<div class="cb-member-row">
-                <span>${escHtml(m.handle)}${distTag}</span>
-                <div class="cb-row-tight">${locateBtn}${roleBtn}${removeBtn}</div>
+                <span>${statusDot}${escHtml(m.handle)}${distTag}</span>
+                <div class="cb-row-tight">${callBtn}${locateBtn}${roleBtn}${removeBtn}</div>
               </div>`;
             }).join('')}
           </div>
@@ -1987,6 +2013,12 @@
         if ($id('cbFitAllPinsBtn')) {
           $id('cbFitAllPinsBtn').onclick = () => fitAllGroupPeers(slot);
         }
+        body.querySelectorAll('.cb-call-member-btn').forEach(b => {
+          b.onclick = () => {
+            $id('cbRadioDialog')?.close();
+            callGroupPeer(slot, b.dataset.uid, b.dataset.handle || 'Driver');
+          };
+        });
         body.querySelectorAll('.cb-locate-btn').forEach(b => {
           b.onclick = () => locateGroupPeer(slot, b.dataset.uid);
         });
@@ -2041,7 +2073,7 @@
       }
 
       // Settings tab
-      const bgMode = state.bgCallMode || 'queue';
+      const bgMode = state.bgCallMode || 'alert';
       const pri = state.privatePriority === 'CMP' ? 'CMP' : 'FAM';
       const hasNativeVoice = Boolean(window.isRouteWeatherAndroid && window.AndroidRoute?.getRouterVoice);
       const curVoice = hasNativeVoice ? (window.AndroidRoute.getRouterVoice() || 'ryan') : 'system';
@@ -2122,6 +2154,7 @@
       if ($id('cbBgModeSelect')) {
         $id('cbBgModeSelect').onchange = e => {
           state.bgCallMode = e.target.value;
+          state.bgCallModeUserSet = true;
           saveState(state);
           toast('Background calls: ' + (state.bgCallMode === 'queue' ? 'Smart Queue' : state.bgCallMode === 'alert' ? 'LED Alert Only' : 'Instant Break-In'));
         };

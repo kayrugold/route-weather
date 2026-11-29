@@ -21,6 +21,30 @@ export class RadioRoom extends DurableObject {
     this.activeTalkers = new Map(); // clientId -> { clientId, slotId, handle, lat, lon, heading, rangeMi, channelId, groupType, targetHandle, startedAt }
     this.nextSlotId = 1;
     this.lastPresenceBroadcast = 0;
+    this.roomPinVisibility = null; // 'all' | 'managers' (CMP only; FAM is always 'all')
+    this.famLastPins = null; // persisted { [clientId]: { clientId, handle, role, lat, lon, heading, speedMph, updatedAt } }
+    this.lastFamPinSave = 0;
+  }
+
+  async ensureFamLastPins() {
+    if (this.famLastPins !== null) return this.famLastPins;
+    try {
+      const stored = await this.ctx.storage.get('famLastPins');
+      this.famLastPins = stored && typeof stored === 'object' ? stored : {};
+    } catch {
+      this.famLastPins = {};
+    }
+    return this.famLastPins;
+  }
+
+  persistFamLastPins(force = false) {
+    if (!this.famLastPins) return;
+    const now = Date.now();
+    if (!force && now - this.lastFamPinSave < 30_000) return;
+    this.lastFamPinSave = now;
+    try {
+      this.ctx.storage.put('famLastPins', this.famLastPins).catch(() => {});
+    } catch {}
   }
 
   async fetch(request) {
@@ -43,7 +67,7 @@ export class RadioRoom extends DurableObject {
     const handle = sanitizeHandle(url.searchParams.get('handle'));
     const role = url.searchParams.get('role') || 'member';
     const pinVisibility = url.searchParams.get('pinVisibility') === 'managers' ? 'managers' : 'all';
-    if (groupType === 'CMP' || groupType === 'FAM') {
+    if (groupType === 'CMP') {
       this.roomPinVisibility = pinVisibility;
       for (const existingWs of this.ctx.getWebSockets()) {
         const em = this.getMeta(existingWs);
@@ -52,6 +76,9 @@ export class RadioRoom extends DurableObject {
           this.setMeta(existingWs, em);
         }
       }
+    } else if (groupType === 'FAM') {
+      this.roomPinVisibility = 'all';
+      await this.ensureFamLastPins();
     }
     const slotId = this.nextSlotId;
     this.nextSlotId = (this.nextSlotId % 250) + 1;
@@ -178,10 +205,33 @@ export class RadioRoom extends DurableObject {
         if ((meta.groupType === 'CMP' || meta.groupType === 'FAM') && typeof data.sharePin === 'boolean') {
           meta.sharePin = data.sharePin;
         }
-        if ((meta.groupType === 'CMP' || meta.groupType === 'FAM') && meta.role === 'owner' && (data.pinVisibility === 'all' || data.pinVisibility === 'managers')) {
+        if (meta.groupType === 'CMP' && meta.role === 'owner' && (data.pinVisibility === 'all' || data.pinVisibility === 'managers')) {
           this.roomPinVisibility = data.pinVisibility;
         }
         this.setMeta(ws, meta);
+        if (meta.groupType === 'FAM') {
+          this.ensureFamLastPins().then(store => {
+            if (meta.sharePin && Number.isFinite(meta.lat) && Number.isFinite(meta.lon)) {
+              const isNew = !store[meta.clientId];
+              store[meta.clientId] = {
+                clientId: meta.clientId,
+                handle: meta.handle,
+                role: meta.role || 'member',
+                lat: meta.lat,
+                lon: meta.lon,
+                heading: meta.heading,
+                speedMph: meta.speedMph,
+                updatedAt: meta.lastSeen,
+              };
+              this.persistFamLastPins(isNew);
+            } else if (!meta.sharePin && store[meta.clientId]) {
+              delete store[meta.clientId];
+              this.persistFamLastPins(true);
+            }
+            this.broadcastPresence(data.type === 'hello');
+          });
+          break;
+        }
         this.broadcastPresence(data.type === 'hello');
         break;
       }
@@ -208,6 +258,10 @@ export class RadioRoom extends DurableObject {
           }
         }
         if ((isOwner || isManager) && data.kickClientId) {
+          if (meta.groupType === 'FAM' && this.famLastPins && this.famLastPins[data.kickClientId]) {
+            delete this.famLastPins[data.kickClientId];
+            this.persistFamLastPins(true);
+          }
           for (const peerWs of this.ctx.getWebSockets()) {
             const peer = this.getMeta(peerWs);
             if (peer.clientId === data.kickClientId) {
@@ -401,8 +455,11 @@ export class RadioRoom extends DurableObject {
     const channelId = metas[0].meta.channelId || 'CH19';
 
     if (groupType === 'CMP' || groupType === 'FAM') {
-      const attachedVis = metas.find(({meta}) => meta.pinVisibility === 'managers')?.meta.pinVisibility;
-      const vis = (this.roomPinVisibility || attachedVis) === 'managers' ? 'managers' : 'all';
+      const isFam = groupType === 'FAM';
+      const attachedVis = !isFam ? metas.find(({meta}) => meta.pinVisibility === 'managers')?.meta.pinVisibility : null;
+      const vis = !isFam && (this.roomPinVisibility || attachedVis) === 'managers' ? 'managers' : 'all';
+      const onlineIds = metas.map(({meta}) => meta.clientId);
+      const onlineSet = new Set(onlineIds);
       const pins = metas
         .filter(({meta}) => meta.sharePin && Number.isFinite(meta.lat) && Number.isFinite(meta.lon))
         .map(({meta}) => ({
@@ -414,15 +471,26 @@ export class RadioRoom extends DurableObject {
           heading: meta.heading,
           speedMph: meta.speedMph,
           updatedAt: meta.lastSeen,
+          online: true,
         }));
+      if (isFam && this.famLastPins) {
+        const maxAgeMs = 7 * 24 * 3600 * 1000;
+        for (const saved of Object.values(this.famLastPins)) {
+          if (!saved || onlineSet.has(saved.clientId)) continue;
+          if (!Number.isFinite(saved.lat) || !Number.isFinite(saved.lon)) continue;
+          if (saved.updatedAt && now - saved.updatedAt > maxAgeMs) continue;
+          pins.push({ ...saved, online: false });
+        }
+      }
       for (const {ws, meta} of metas) {
-        const canSeePins = vis === 'all' || meta.role === 'owner' || meta.role === 'manager';
+        const canSeePins = isFam || vis === 'all' || meta.role === 'owner' || meta.role === 'manager';
         this.sendJson(ws, {
           type: 'presence',
           channelId,
           groupType,
           pinVisibility: vis,
           nearbyCount: Math.max(0, metas.length - 1),
+          onlineIds: onlineIds.filter(id => id !== meta.clientId),
           peers: canSeePins ? pins.filter(p => p.clientId !== meta.clientId) : [],
         });
       }
