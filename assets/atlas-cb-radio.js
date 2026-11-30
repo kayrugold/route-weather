@@ -146,7 +146,8 @@
     let audioCtx = null;
     let sockets = { pub: null, fam: null, cmp: null };
     let reconnectTimers = { pub: null, fam: null, cmp: null };
-    let nearbyCounts = { pub: 0, fam: 0, cmp: 0 };
+    let nearbyCounts = { pub: null, fam: null, cmp: null };
+    let publicPresenceAt=0;
     let connectedFlags = { pub: false, fam: false, cmp: false };
     let groupPeers = { fam: [], cmp: [] };
     let groupOnlineIds = { fam: new Set(), cmp: new Set() };
@@ -401,11 +402,10 @@
       if (chanText) chanText.textContent = formatChannelLabel(state.channel);
       if (rangeText) {
         const rng = formatRangeLabel(state.rangeMi, state.channel);
-        const cnt = nearbyCounts[slot] || 0;
-        const conn = connectedFlags[slot];
-        rangeText.textContent = state.muted
-          ? 'MUTED'
-          : (conn ? `${rng} · ${cnt}` : `${rng} · …`);
+        const count=nearbyCounts[slot];
+        rangeText.textContent=state.muted?'MUTED':`${rng} · ${connectedFlags[slot]&&count!==null?count:'…'}`;
+        rangeText.title=slot==='pub'?'Other listeners on this channel within your range':'Online group members';
+        rangeText.setAttribute('aria-label',rangeText.textContent+'. '+rangeText.title);
       }
 
       const speakerEl = $id('cbSpeakerText');
@@ -438,8 +438,19 @@
         } else if (replayRing.length) {
           speakerEl.textContent = `Last: ${replayRing[0].handle} · Tap ↺`;
         } else {
-          speakerEl.textContent = connectedFlags[slot] ? 'Standby' : 'Connecting…';
+          speakerEl.textContent = navigator.onLine===false?'CB offline':
+            !connectedFlags[slot]?'Connecting…':nearbyCounts[slot]===null?'Checking channel…':'Standby';
         }
+      }
+
+      const presence=$id('cbPublicStatus');
+      if(presence){
+        const count=nearbyCounts.pub;
+        const message=navigator.onLine===false?'CB offline':
+          !connectedFlags.pub?'Connecting to the public channel…':
+          count===null?'Checking channel presence…':
+          `${count} other ${count===1?'listener':'listeners'} on this channel ${state.rangeMi===0?'worldwide':'within '+state.rangeMi+' mi'}`;
+        if(presence.textContent!==message)presence.textContent=message;
       }
 
       // Priority LEDs (NO green: FAM = Atlas Blue, CMP = Amber-Gold, WX = Alert Red)
@@ -521,6 +532,7 @@
       clearTimeout(reconnectTimers[slot]);
       reconnectTimers[slot] = null;
       connectedFlags[slot] = false;
+      nearbyCounts[slot] = null;
       const ws = sockets[slot];
       sockets[slot] = null;
       if (ws) {
@@ -552,7 +564,7 @@
 
     function connectSlot(slot) {
       closeSocket(slot);
-      if (!state.enabled) return;
+      if (!state.enabled||navigator.onLine===false) return;
 
       let url = '';
       if (slot === 'pub') {
@@ -580,6 +592,7 @@
       ws.onopen = () => {
         if (sockets[slot] !== ws) return;
         connectedFlags[slot] = true;
+        if(slot==='pub')publicPresenceAt=Date.now();
         sendPosPayload(ws, slot);
         syncStripUi();
       };
@@ -604,6 +617,7 @@
         if (sockets[slot] !== ws) return;
         sockets[slot] = null;
         connectedFlags[slot] = false;
+        nearbyCounts[slot] = null;
         syncStripUi();
         if (state.enabled) scheduleReconnect(slot);
       };
@@ -646,7 +660,10 @@
             }
             if ($id('cbRadioDialog')?.open && activeDialogTab === slot) renderDialog();
           } else {
-            nearbyCounts[slot] = Number(msg.nearbyCount || 0);
+            if(Number.isInteger(msg.nearbyCount)&&msg.nearbyCount>=0){
+              nearbyCounts[slot]=msg.nearbyCount;
+              publicPresenceAt=Date.now();
+            }
           }
           syncStripUi();
           break;
@@ -1935,6 +1952,7 @@
             <button type="button" id="cbCustomChanBtn">Tune #</button>
           </div>
           <div class="cb-section-title" style="margin-top:10px">Reception Range (Public Channels)</div>
+          <p id="cbPublicStatus" class="cb-help" aria-live="polite"></p>
           <div class="cb-grid-4">
             ${[10, 30, 100, 0].map(r => `
               <button type="button" class="cb-pill ${state.rangeMi === r ? 'active' : ''}" data-range="${r}">${r === 0 ? 'Global' : r + ' mi'}</button>
@@ -1945,6 +1963,7 @@
             <button type="button" id="cbReplayBtn" ${replayRing.length ? '' : 'disabled'}>↺ Say Again (${replayRing.length})</button>
           </div>
         `;
+        syncStripUi();
         body.querySelectorAll('[data-ch]').forEach(btn => {
           btn.onclick = () => setChannel(btn.dataset.ch);
         });
@@ -2309,9 +2328,16 @@
         }
       });
 
+      window.addEventListener('online',()=>{if(state.enabled)syncConnections()});
+      window.addEventListener('offline',()=>{
+        for(const slot of ['pub','fam','cmp'])closeSocket(slot);
+        syncStripUi();
+      });
+
       // Periodic GPS & keepalive check (also auto-heals any dropped background FAM/CMP monitor)
       posInterval = setInterval(() => {
         if (!state.enabled) return;
+        if(connectedFlags.pub&&Date.now()-publicPresenceAt>28000)connectSlot('pub');
         syncConnections();
         for (const slot of ['pub', 'fam', 'cmp']) {
           if (sockets[slot]?.readyState === WebSocket.OPEN) sendPosPayload(sockets[slot], slot);

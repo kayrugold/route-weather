@@ -24,9 +24,9 @@
   const {createRoadDisplay,hazardKind}=window.routeWeatherRoadDisplay;
   const hazardNames={full:'Closure',collision:'Collision',stopped:'Stopped vehicle',debris:'Debris',police:'CHP report',
     hold:'Truck hold',lane:'Lane closure',chain:'Chain controls',winter:'Winter advisory',work:'Road work',incident:'Road hazard'};
-  let aheadMarkers=[],noticeTimer,noticeKey;
+  let aheadMarkers=[],noticeTimer,noticeKey,lastSpokenAt=0;
   const announced=new Map();
-  const aheadLayer=createRoadDisplay(L,bounds=>aheadMarkers.filter(report=>bounds.contains([report.lat,report.lon])),showRoadGroup);
+  const aheadLayer=createRoadDisplay(L,bounds=>aheadMarkers.filter(report=>bounds.contains([report.lat,report.lon])),showRoadGroup,{highlight:true});
   window.pickRoadAhead=point=>aheadLayer.handleClick(point);
   function hideRoadNotice(){
     clearTimeout(noticeTimer);
@@ -34,12 +34,13 @@
     noticeKey=null;
   }
   function reportKey(report){
-    if(report.source===communitySource)return report.id;
+    if(report.id)return report.source+'|'+report.id;
     return [report.source,report.title,report.lat.toFixed(4),report.lon.toFixed(4),report.direction||''].join('|');
   }
-  let roadEnabled=false,roadReports=[],roadFetched=0,roadCheck=null,roadSources='',roadScope='',coverageCheckAt=0,lastCoverageRoute,lastCoverageAlong=NaN;
+  let roadEnabled=false,agencyCheck=null,lastAgencyCheck=0,lastAgencyOrigin=null,agencyScope='';
+  let tomTomCheck=null,lastTomTomCheck=0,lastTomTomOrigin=null;
+  const feeds=new Map();
   const currentView=()=>map.getCenter().wrap();
-  function readPreference(key){try{return localStorage.getItem(key)==='true'}catch{return false}}
   function savePreference(key,value){try{localStorage.setItem(key,String(value))}catch{}}
   function sourceLink(label,href){const a=document.createElement('a');a.href=href;a.textContent=label;a.target='_blank';a.rel='noopener noreferrer';return a}
   function pressed(id,value){$(id).setAttribute('aria-pressed',String(value))}
@@ -85,16 +86,11 @@
     return chpPromise;
   }
   window.readChpRoadEvents=loadChp;
-  async function loadClosures(){
-    const reports=[],failed=[];
-    for(let start=1;start<=12;start+=4){
-      const result=await Promise.allSettled(Array.from({length:4},(_,i)=>api('/api/roads?district='+(start+i)+'&feeds=lcs')));
-      for(const entry of result){
-        if(entry.status==='rejected'||entry.value.failures?.length){failed.push(1);continue}
-        reports.push(...entry.value.items.filter(item=>item.type==='closure').map(item=>({...item,source:'Caltrans'})));
-      }
-    }
-    return {items:reports,failed:failed.length};
+  async function loadCaliforniaDistrict(district){
+    const prior=districtFeeds.get(district+':cc,lcs');
+    const data=prior&&Date.now()-prior.at<120000?prior:await fetchCaliforniaRoadBatch(district,'cc,lcs');
+    const items=data.items.filter(item=>item.type==='closure'||item.type==='chain').map(item=>({...item,source:'Caltrans'}));
+    return {items,limited:Boolean(data.failures?.length)};
   }
   function roadOrigin(){
     if(trip?.route?.geometry?.coordinates?.length){
@@ -142,7 +138,7 @@
     for(const report of reports){
       if(!Number.isFinite(report.lat)||!Number.isFinite(report.lon)||report.start>now||report.end&&report.end<=now)continue;
       if(/rest area|park\s*&\s*ride/i.test([report.title,report.description].filter(Boolean).join(' ')))continue;
-      const segment=report.type==='closure'&&Number.isFinite(report.endLat)&&Number.isFinite(report.endLon);
+      const segment=Number.isFinite(report.endLat)&&Number.isFinite(report.endLon);
       if(!segment&&(report.lat<south-.01||report.lat>north+.01||
         west>=-179.96&&east<=179.96&&east-west<180&&(report.lon<west-.04||report.lon>east+.04)))continue;
       let projection=reportProjections.get(report);
@@ -152,7 +148,9 @@
         reportProjections.set(report,projection);
       }
       const {position,end}=projection;
-      const direction=/^(N(?:B|ORTH(?:BOUND)?)?|E(?:B|AST(?:BOUND)?)?|S(?:B|OUTH(?:BOUND)?)?|W(?:B|EST(?:BOUND)?)?)$/i.exec(report.direction?.trim()||'');
+      const directionText=report.direction||(report.source==='TomTom Live'?
+        report.place?.split(' · ')[0]?.match(/(?:^|[\s/])(NB|SB|EB|WB|N|S|E|W|NORTHBOUND|SOUTHBOUND|EASTBOUND|WESTBOUND)$/i)?.[1]:'');
+      const direction=/^(N(?:B|ORTH(?:BOUND)?)?|E(?:B|AST(?:BOUND)?)?|S(?:B|OUTH(?:BOUND)?)?|W(?:B|EST(?:BOUND)?)?)$/i.exec(directionText?.trim()||'');
       const cardinal={N:0,E:90,S:180,W:270}[direction?.[1]?.[0]?.toUpperCase()];
       if(Number.isFinite(cardinal)&&Number.isFinite(position.heading)&&
         Math.abs((position.heading-cardinal+540)%360-180)>105)continue;
@@ -167,7 +165,8 @@
         }
       }
       if(!onRoute||distance<-.08||distance>lookaheadMiles*mile)continue;
-      matches.push({...report,distance:Math.max(0,distance)/mile});
+      const marker=end?.best<=.14&&position.best>.14?{lat:report.endLat,lon:report.endLon}:{};
+      matches.push({...report,...marker,distance:Math.max(0,distance)/mile});
     }
     return matches.sort((a,b)=>a.distance-b.distance);
   }
@@ -370,44 +369,73 @@
     return true;
   };
 
+  const spokenKinds=new Set(['full','collision','stopped','debris','hold','lane','chain','winter','incident']);
+  function canSpeakReport(report,origin){
+    if(!spokenKinds.has(report.kind)||report.source==='My report'||report.kind==='incident'&&report.iconCategory===9)return false;
+    if(!origin.freeDrive)return true;
+    // Without a route, use a recent travel heading and a narrow corridor ahead.
+    if(!movingForHeading||headingSource!=='GPS course'||!Number.isFinite(driveCourse))return false;
+    const degrees=bearing([origin.lon,origin.lat],[report.lon,report.lat]);
+    const offset=Math.abs((degrees-driveCourse+540)%360-180);
+    return offset<=35&&report.distance*Math.sin(offset*Math.PI/180)<=0.55;
+  }
+  function announceRoadReport(report,now){
+    const audio=window.atlasAudio;
+    if(!audio||now-lastSpokenAt<12000)return;
+    const key=reportKey(report);
+    for(const [oldKey,entry] of announced)if(now-entry.at>90*60000)announced.delete(oldKey);
+    if(announced.has(key)||[...announced.values()].some(entry=>entry.kind===report.kind&&
+      entry.source!==report.source&&km([entry.lon,entry.lat],[report.lon,report.lat])<0.4))return;
+    const miles=Math.round(report.distance*10)/10;
+    const distance=miles<0.3?'less than a quarter mile':
+      miles<2?miles+(miles===1?' mile':' miles'):Math.round(miles)+' miles';
+    const label=hazardNames[report.kind]||'Road report';
+    const description=report.kind==='incident'?(report.description||report.title):report.place;
+    const detail=String(description||'').replace(/[·|]/g,',').replace(/\s+/g,' ').trim().slice(0,85);
+    audio.speak(label+' reported '+distance+' ahead.'+(detail?' '+detail+'.':''),{
+      priority:audio.PRIORITY.NAVIGATION,key:'road-ahead:'+key
+    });
+    announced.set(key,{at:now,kind:report.kind,source:report.source,lat:report.lat,lon:report.lon});
+    lastSpokenAt=now;
+    noticeKey=key;
+    roadNotice.textContent=label+' · '+distance+' ahead';
+    roadNotice.hidden=false;
+    clearTimeout(noticeTimer);
+    noticeTimer=setTimeout(hideRoadNotice,8500);
+  }
   function updateRoadAhead(){
     const origin=roadEnabled&&roadOrigin();
-    const expired=obstructionReports.filter(item=>item.end<=Date.now());
+    const now=Date.now();
+    const expired=obstructionReports.filter(item=>item.end<=now);
     if(expired.length){
-      obstructionReports=obstructionReports.filter(item=>item.end>Date.now());
+      obstructionReports=obstructionReports.filter(item=>item.end>now);
       persistObstructions();renderObstructions();
     }
-    const now=Date.now();
-    const agency=now-roadFetched<6*60000?roadReports:[];
+    const agency=[...feeds.values()].flatMap(feed=>now-feed.checked<feed.maxAge?feed.items:[]);
     const community=sharedRoute===origin?.geometry&&now-sharedReceived<120000?sharedReports:[];
-    const reports=origin?nearbyRoadReports([...agency,...community,...obstructionReports],origin)
+    const reports=origin?nearbyRoadReports([...agency,...community,...obstructionReports],origin,now)
       .map(report=>({...report,kind:hazardKind(report,roadKind(report))})):[];
 
-    // Saved obstructions already have their own removable marker.
     aheadMarkers=reports.filter(report=>report.source!=='My report');
     if(aheadMarkers.length){
       if(!map.hasLayer(aheadLayer))aheadLayer.addTo(map);
       else aheadLayer.refresh();
     }else if(map.hasLayer(aheadLayer))map.removeLayer(aheadLayer);
 
-    const following=origin?.gps&&gpsFollowing&&gpsPosition&&map.getBounds().contains(gpsPosition)&&
-      !document.hidden&&!document.querySelector('dialog[open]');
-    if(!following||noticeKey&&!reports.some(report=>reportKey(report)===noticeKey))hideRoadNotice();
-    if(following&&roadNotice.hidden){
-      for(const [key,at] of announced)if(now-at>90*60000)announced.delete(key);
-      const first=reports.find(report=>!announced.has(reportKey(report)));
-      if(first){
-        noticeKey=reportKey(first);
-        announced.set(noticeKey,now);
-        roadNotice.textContent=(hazardNames[first.kind]||'Road report')+' · '+first.distance.toFixed(1)+' mi ahead';
-        roadNotice.hidden=false;
-        noticeTimer=setTimeout(hideRoadNotice,6500);
+    const driving=origin?.gps&&now-gpsFixAt<20000&&(gpsFollowing||movingForHeading)&&!document.hidden;
+    if(!driving||noticeKey&&!reports.some(report=>reportKey(report)===noticeKey))hideRoadNotice();
+    if(driving){
+      for(const report of reports){
+        if(canSpeakReport(report,origin))announceRoadReport(report,now);
+        if(now-lastSpokenAt<12000)break;
       }
     }
     if(!$('roadAheadDialog').open)return;
+    const checking=Boolean(tomTomCheck||agencyCheck);
+    const roadSources=[...new Set([...feeds.values()].map(feed=>feed.status).filter(Boolean))].join(' · ');
     $('roadAheadStatus').textContent=!roadEnabled?'Turn on Road ahead to check reports.':
       !origin?'Waiting for GPS or map location.':
-      (roadCheck?'Checking reports…':roadSources||'Waiting for reports')+' · Next '+lookaheadMiles+' miles '+(origin.freeDrive?(origin.gps?'around GPS':'around map'):(origin.gps?'from GPS':'from start'));
+      (roadSources||(checking?'Checking reports…':'Waiting for reports'))+' · '+lookaheadMiles+' miles '+(origin.freeDrive?(origin.gps?'around GPS':'around map'):(origin.gps?'ahead of GPS':'from start'));
     $('roadAheadList').replaceChildren(...reports.map(report=>{
       const item=document.createElement('li');
       const button=document.createElement('button');
@@ -425,8 +453,8 @@
       item.append(button);
       return item;
     }));
-    if(!reports.length&&origin&&!roadCheck&&roadFetched){
-      const item=document.createElement('li');item.textContent='No matching reports in the available feeds.';$('roadAheadList').append(item);
+    if(!reports.length&&origin&&!checking&&feeds.size){
+      const item=document.createElement('li');item.textContent=[...feeds.values()].some(feed=>feed.checked)?'No matching reports in the available feeds.':'Road feeds unavailable.';$('roadAheadList').append(item);
     }
   }
   function roadCorridor(origin){
@@ -449,17 +477,24 @@
     }
     return {geometry:{coordinates:points}};
   }
-  async function stateAgencyReports(code){
-    if(code==='CA'){
-      const [chp,caltrans]=await Promise.allSettled([loadChp(),loadClosures()]);
-      const items=[...(chp.value?.items||[]),...(caltrans.value?.items||[])];
-      const anyFeed=chp.status==='fulfilled'||caltrans.value?.failed<12;
-      if(!anyFeed)throw Error('CA feeds unavailable');
-      return {items,limited:chp.status!=='fulfilled'||caltrans.status!=='fulfilled'||caltrans.value.failed>0};
-    }
+  function stateAgencyReports(code){
     const prior=stateRoadReports.get(code);
     if(prior?.items&&Date.now()-prior.checked<120000)return {...prior,items:prior.items.filter(item=>item.type!=='cctv')};
     return api('/api/state-road-overlay?state='+encodeURIComponent(code)+'&incidents=1');
+  }
+  function nearbyCaliforniaDistricts(origin){
+    const points=roadCorridor(origin).geometry.coordinates;
+    if(!points.length)return [];
+    let west=180,east=-180,south=90,north=-90;
+    for(const [lon,lat] of points){
+      west=Math.min(west,lon);east=Math.max(east,lon);
+      south=Math.min(south,lat);north=Math.max(north,lat);
+    }
+    const latPad=origin.freeDrive?lookaheadMiles/69:.08;
+    const lonPad=latPad/Math.max(.25,Math.cos((north+south)*Math.PI/360));
+    return Object.entries(CA_DISTRICT_BOUNDS).filter(([, [w,s,e,n]])=>
+      e>=west-lonPad&&w<=east+lonPad&&n>=south-latPad&&s<=north+latPad
+    ).map(([id])=>Number(id));
   }
   async function loadTomTomIncidents(origin){
     if(!origin)return {items:[]};
@@ -482,42 +517,64 @@
     if(east-west>2.2){const mid=(east+west)/2;west=mid-1.1;east=mid+1.1;}
     if(north-south>2.2){const mid=(north+south)/2;south=mid-1.1;north=mid+1.1;}
     const bbox=[west,south,east,north].map(v=>v.toFixed(4)).join(',');
-    return api('/api/incidents?bbox='+encodeURIComponent(bbox));
+    return api('/api/incidents?bbox='+encodeURIComponent(bbox),12000);
+  }
+  function originMoved(previous,current,miles){
+    if(!previous||previous.geometry!==current.geometry||previous.gps!==current.gps)return true;
+    const distance=current.freeDrive?km([previous.lon,previous.lat],[current.lon,current.lat]):Math.abs(previous.along-current.along);
+    return distance>=miles*mile;
+  }
+  function checkFeed(key,label,load,maxAge){
+    return Promise.resolve().then(load).then(data=>{
+      if(!Array.isArray(data?.items))throw Error('Invalid road feed');
+      feeds.set(key,{items:data.items,checked:Date.now(),maxAge,status:label+(data.limited?' partial':'')});
+    }).catch(()=>{
+      feeds.set(key,{...feeds.get(key),status:label+' unavailable'});
+    }).finally(updateRoadAhead);
+  }
+  async function checkAgencyFeeds(origin,force){
+    const catalog=await getStateRoadDirectory();
+    const codes=findRouteStates(roadCorridor(origin),catalog.boundaries);
+    const districts=nearbyCaliforniaDistricts(origin);
+    const scope=JSON.stringify([codes,districts]);
+    if(!force&&scope===agencyScope&&Date.now()-lastAgencyCheck<120000)return;
+    agencyScope=scope;
+    lastAgencyCheck=Date.now();
+    const checks=new Map();
+    if(districts.length){
+      checks.set('chp',['CHP',loadChp]);
+      for(const district of districts)checks.set('ca-'+district,['Caltrans D'+district,()=>loadCaliforniaDistrict(district)]);
+    }
+    for(const code of codes){
+      if(code!=='CA'&&catalog.directory[code]?.overlay)checks.set(code,[code,()=>stateAgencyReports(code)]);
+    }
+    for(const key of feeds.keys())if(key!=='tomtom'&&!checks.has(key))feeds.delete(key);
+    await Promise.all([...checks].map(([key,[label,load]])=>checkFeed(key,label,load,180000)));
   }
   function checkRoadAhead(force=false){
     const origin=roadEnabled&&roadOrigin();
-    checkSharedReports(origin,force);
-    updateRoadAhead();
-    if(!origin||roadCheck)return;
-    const now=Date.now();
-    const moved=Math.abs(origin.along-lastCoverageAlong)>5;
-    if(!force&&lastCoverageRoute===origin.geometry&&(!moved&&now-coverageCheckAt<120000||now-coverageCheckAt<15000))return;
-    lastCoverageRoute=origin.geometry;lastCoverageAlong=origin.along;coverageCheckAt=now;
-    roadCheck=(async()=>{
-      const catalog=await getStateRoadDirectory();
-      const codes=findRouteStates(roadCorridor(origin),catalog.boundaries);
-      const supported=codes.filter(code=>code==='CA'||catalog.directory[code]?.overlay);
-      const scope=supported.join(',')+'|'+lookaheadMiles;
-      if(!force&&scope===roadScope&&Date.now()-roadFetched<120000)return;
-      const [ttRes,...results]=await Promise.allSettled([loadTomTomIncidents(origin),...supported.map(stateAgencyReports)]);
-      const ttItems=ttRes.status==='fulfilled'&&Array.isArray(ttRes.value?.items)?ttRes.value.items:[];
-      roadReports=[...ttItems,...results.flatMap(result=>result.value?.items||[])];
-      roadFetched=Date.now();
-      roadScope=scope;
-      roadSources=[
-        ttRes.status==='fulfilled'?'TomTom Live':'TomTom unavailable',
-        ...supported.map((code,i)=>code+' '+(results[i].status!=='fulfilled'?'unavailable':results[i].value.limited?'partial feed':'reports')),
-        ...codes.filter(code=>!supported.includes(code)).map(code=>code+' has no in-app feed')
-      ].join(' · ')||'No agency feed identified here';
-    })().catch(()=>{
-      roadSources='Could not check agency coverage. Your reports are still available.';
-    }).finally(()=>{roadCheck=null;updateRoadAhead()});
+    const watchRoad=origin&&($('roadAheadDialog').open||origin.gps&&(gpsFollowing||movingForHeading));
+    if(watchRoad)checkSharedReports(origin,force);
+    if(watchRoad&&navigator.onLine!==false){
+      const now=Date.now();
+      const tomTomAge=now-lastTomTomCheck;
+      if(!tomTomCheck&&(force||tomTomAge>=45000||tomTomAge>=15000&&originMoved(lastTomTomOrigin,origin,1.5))){
+        lastTomTomCheck=now;
+        lastTomTomOrigin=origin;
+        tomTomCheck=checkFeed('tomtom','TomTom Live',()=>loadTomTomIncidents(origin),90000)
+          .finally(()=>{tomTomCheck=null;updateRoadAhead()});
+      }
+      if(!agencyCheck&&(force||now-lastAgencyCheck>=120000||originMoved(lastAgencyOrigin,origin,4))){
+        lastAgencyOrigin=origin;
+        agencyCheck=checkAgencyFeeds(origin,force)
+          .catch(()=>{lastAgencyCheck=Date.now();feeds.set('coverage',{status:'Agency coverage unavailable'})})
+          .finally(()=>{agencyCheck=null;updateRoadAhead()});
+      }
+    }
     updateRoadAhead();
   }
-  $('openRoadAhead').onclick=()=>{openSurface('roadAheadDialog');checkRoadAhead()};
+  $('openRoadAhead').onclick=()=>{openSurface('roadAheadDialog');checkRoadAhead(true)};
   roadNotice.onclick=$('openRoadAhead').onclick;
-  map.on('dragstart',hideRoadNotice);
-  map.on('moveend',()=>{if(!gpsFollowing||!gpsPosition||!map.getBounds().contains(gpsPosition))hideRoadNotice()});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden)hideRoadNotice();
     else checkRoadAhead();
@@ -526,13 +583,14 @@
     roadEnabled=$('roadAheadEnabled').checked;savePreference('road-ahead-enabled',roadEnabled);
     pressed('openRoadAhead',roadEnabled);checkRoadAhead(true);
   };
-  roadEnabled=readPreference('road-ahead-enabled');
+  try{roadEnabled=localStorage.getItem('road-ahead-enabled')!=='false'}catch{roadEnabled=true}
   $('roadAheadEnabled').checked=roadEnabled;
   pressed('openRoadAhead',roadEnabled);
   window.addEventListener('offline',()=>{
     sharedRequest?.abort();
     sharedRequest=null;
     sharedReports=[];
+    feeds.clear();
     updateRoadAhead();
   });
   window.addEventListener('online',()=>checkRoadAhead(true));

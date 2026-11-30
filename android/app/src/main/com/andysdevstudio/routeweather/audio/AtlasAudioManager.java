@@ -215,7 +215,8 @@ public final class AtlasAudioManager {
             SpeechItem existing = it.next();
             if (existing.dedupeKey.equals(key)) {
                 it.remove();
-            } else if (clampedPriority == PRIORITY_NAVIGATION && existing.priority == PRIORITY_NAVIGATION) {
+            } else if (clampedPriority == PRIORITY_NAVIGATION && existing.priority == PRIORITY_NAVIGATION
+                && key.startsWith("road-ahead:") == existing.dedupeKey.startsWith("road-ahead:")) {
                 it.remove();
             }
         }

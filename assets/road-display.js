@@ -52,6 +52,9 @@
     }else if(kind==='full'){
       shape([[8,2],[16,2],[22,8],[22,16],[16,22],[8,22],[2,16],[2,8]]);
       line([[8,8],[16,16]]);line([[16,8],[8,16]]);
+    }else if(kind==='chain'){
+      shape([[12,1],[22,7],[22,17],[12,23],[2,17],[2,7]]);
+      line([[12,5],[12,19]]);line([[6,8],[18,16]]);line([[6,16],[18,8]]);
     }else if(kind==='police'||kind==='stopped'){
       shape([[3,12],[6,11],[8,7],[16,7],[18,11],[21,12],[21,18],[3,18]]);
       line([[6,18],[6,20]]);line([[18,18],[18,20]]);line([[8,12],[16,12]]);
@@ -102,20 +105,24 @@
 
   function hazardKind(report,fallback='incident'){
     const title=report.title||'';
+    if(report.source==='TomTom Live'){
+      const category={1:'collision',3:'debris',7:'lane',8:'full',9:'work',14:'stopped'}[report.iconCategory];
+      if(category)return category;
+    }
     if(/^(road blocked|blocked road)$/i.test(title)||/full closure|road closure|all lanes blocked/i.test(title))return 'full';
     if(/debris|object in (?:the )?(?:road|lane)|rockslide/i.test(title))return 'debris';
     if(/stopped vehicle|disabled vehicle|vehicle stopped|stalled vehicle|11[- ]?26/i.test(title))return 'stopped';
-    if(/crash|collision|traffic accident|hit and run|^TC[- ]|^11(?:79|80|81|82)[- ]/i.test(title))return 'collision';
+    if(/crash|collision|accident|hit and run|^TC[- ]|^11(?:79|80|81|82)[- ]/i.test(title))return 'collision';
     if(report.source==='CHP')return 'police';
     return fallback;
   }
 
-  function createRoadDisplay(L,getReports,openReports){
+  function createRoadDisplay(L,getReports,openReports,{highlight=false}={}){
     return new (L.Layer.extend({
       onAdd(map){
         this.canvas=L.DomUtil.create('canvas','route-road-canvas');
         this.canvas.setAttribute('aria-hidden','true');
-        this.canvas.style.cssText='position:absolute;pointer-events:none;z-index:550';
+        this.canvas.style.cssText='position:absolute;pointer-events:none;z-index:'+(highlight?565:550);
         this.context=this.canvas.getContext('2d');
         this.sprites=new Map();
         this.points=[];
@@ -172,7 +179,7 @@
           const point=map.latLngToContainerPoint([item.lat,item.lon]);
           const x=point.x+pad,y=point.y+pad;
           if(x<0||y<0||x>width||y>height)continue;
-          buckets[item.kind].push({item,x,y,size:iconSize(item.kind,zoom)});
+          buckets[item.kind].push({item,x,y,size:iconSize(item.kind,zoom)+(highlight?9:0)});
         }
         const cellSize=clusterCellSize(zoom);
         let drawBuckets=buckets;
@@ -181,7 +188,8 @@
           const cells=new Map();
           for(const kind of priorityOrder){
             for(const pt of buckets[kind]){
-              const key=((pt.x/cellSize)|0)*65536+((pt.y/cellSize)|0);
+              const gridCell=((pt.x/cellSize)|0)*65536+((pt.y/cellSize)|0);
+              const key=kind==='chain'?gridCell+.5:gridCell;
               const existing=cells.get(key);
               if(existing){
                 if(existing.items.length<30)existing.items.push(pt.item);
@@ -190,6 +198,12 @@
               pt.items=[pt.item];
               cells.set(key,pt);
               drawBuckets[kind].push(pt);
+            }
+          }
+          for(const [key,point] of cells){
+            if(point.item.kind==='chain'&&cells.has(Math.floor(key))){
+              point.x+=cellSize*.5;
+              point.y-=cellSize*.5;
             }
           }
         }
@@ -201,6 +215,11 @@
           if(!this.sprites.has(key))this.sprites.set(key,makeSprite(kind,edge,scale));
           const sprite=this.sprites.get(key);
           for(const point of drawBuckets[kind]){
+            if(highlight){
+              ctx.beginPath();ctx.arc(point.x,point.y,edge*.55,0,Math.PI*2);
+              ctx.fillStyle='#202733';ctx.fill();
+              ctx.lineWidth=2;ctx.strokeStyle='#fff0bc';ctx.stroke();
+            }
             ctx.drawImage(sprite,point.x-edge/2,point.y-edge/2,edge,edge);
             this.points.push(point);
           }

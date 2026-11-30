@@ -118,8 +118,14 @@
     }
 
     // 4. Map layers, radar, alerts, zoom, follow, theme
-    if (/^(?:hide|close|turn\s+off|disable|exit)\s+(?:the\s+)?(?:weather\s+)?radar$/.test(lower) || /^radar\s+off$/.test(lower)) {
+    if (/^(?:(?:hide|close|turn\s+off|disable|exit)\s+(?:the\s+)?(?:weather\s+)?radar|radar\s+off)$/.test(lower)) {
       return { action: 'radar_off', label: 'Radar off' };
+    }
+    if (/^(?:toggle\s+(?:the\s+)?(?:weather\s+)?radar)$/.test(lower)) {
+      return { action: 'radar_toggle', label: 'Radar toggled' };
+    }
+    if (/^(?:(?:show|open|turn\s+on|enable)\s+)?(?:the\s+)?(?:weather\s+)?radar(?:\s+on)?$/.test(lower)) {
+      return { action: 'radar_show', label: 'Show radar' };
     }
     if (/^(?:(?:show|open|turn\s+on|toggle|enable)\s+)?(?:the\s+)?(?:weather\s+)?radar(?:\s+on)?$/.test(lower)) {
       return { action: 'radar_toggle', label: 'Radar toggled' };
@@ -143,14 +149,14 @@
       || /^(?:weather\s+alert|emergency\s+alerts?)$/.test(lower)) {
       return { action: 'alert_show', label: 'Show alert area' };
     }
-    if (/^(?:zoom\s+in|closer|zoom\s+closer)$/.test(lower)) {
-      return { action: 'zoom_in', label: 'Zoom in' };
+    m = normNum.match(/^zoom\s+(in|out)(?:\s+(\d{1,2})(?:\s+(?:times?|levels?|steps?))?)?$/i);
+    if (m) {
+      return { action: 'zoom_' + m[1].toLowerCase(), value: Math.min(10, Math.max(1, Number(m[2] || 1))), label: 'Zoom ' + m[1].toLowerCase() };
     }
-    if (/^(?:zoom\s+out|farther|further|back\s+out)$/.test(lower)) {
-      return { action: 'zoom_out', label: 'Zoom out' };
-    }
-    if (/^(?:follow\s+me|center\s+gps|center\s+map|recenter|my\s+location|back\s+to\s+drive|track\s+me)$/.test(lower)) {
-      return { action: 'follow_me', label: 'Follow GPS' };
+    if (/^(?:closer|zoom\s+closer)$/.test(lower)) return { action: 'zoom_in', label: 'Zoom in' };
+    if (/^(?:farther|further|back\s+out)$/.test(lower)) return { action: 'zoom_out', label: 'Zoom out' };
+    if (/^(?:follow\s+me|center\s+(?:gps|(?:the\s+)?map)|zoom\s+back\s+in|recenter|my\s+location|track\s+me|(?:go\s+)?back\s+to\s+(?:drive|driving|navigation)(?:\s+mode)?|(?:return\s+to\s+)?(?:drive|driving|navigation)\s+mode|return\s+to\s+navigation|resume\s+(?:driving|navigation))$/.test(lower)) {
+      return { action: 'follow_me', label: 'Drive mode' };
     }
     if (/^(?:day\s+mode|light\s+mode|daytime)$/.test(lower)) {
       return { action: 'theme_day', label: 'Day mode' };

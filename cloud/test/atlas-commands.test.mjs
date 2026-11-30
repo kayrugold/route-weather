@@ -22,7 +22,7 @@ test('parseCommand handles wake-word prefixed and direct commands', () => {
   assert.equal(yt.action, 'media_pause');
 
   const radar = api.parseCommand('weather radar');
-  assert.equal(radar.action, 'radar_toggle');
+  assert.equal(radar.action, 'radar_show');
 
   const mute = api.parseCommand('mute directions');
   assert.equal(mute.action, 'voice_off');
@@ -122,4 +122,19 @@ test('createDispatcher executes registered handlers, multi-hypothesis lists, and
   assert.equal(r5.ok, true);
 
   assert.deepEqual(calls, ['wake', 'plan_trip', 'dest:Red Bluff CA', 'show', 'pause']);
+});
+
+test('driving radar can be opened, zoomed by voice and exited directly', () => {
+  const parse = text => api.parseCommand(text, {requireWakeWord: true});
+  assert.equal(parse('Router, show radar').action, 'radar_show');
+  assert.equal(parse('Router, toggle radar').action, 'radar_toggle');
+  assert.equal(parse('Router, hide radar').action, 'radar_off');
+  for (const phrase of ['zoom out 4 times', 'zoom out four times', 'zoom out four levels']) {
+    const cmd = parse('Router, ' + phrase);
+    assert.equal(cmd.action, 'zoom_out');
+    assert.equal(cmd.value, 4);
+  }
+  for (const phrase of ['return to drive mode', 'resume navigation', 'center map', 'zoom back in']) {
+    assert.equal(parse('Router, ' + phrase).action, 'follow_me');
+  }
 });
