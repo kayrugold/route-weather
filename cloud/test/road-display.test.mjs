@@ -51,3 +51,9 @@ test('road notices distinguish typed hazards and CHP activity',()=>{
   assert.equal(hazardKind({title:'Stopped vehicle',source:'My report'}),'stopped');
   assert.equal(hazardKind({title:'Road blocked',source:'My report'}),'full');
 });
+
+test('winter controls keep a readable icon even on the regional map',()=>{
+  assert(iconSize('chain',6)>=22);
+  assert(iconSize('hold',6)>iconSize('lane',6));
+  assert(iconSize('chain',6)>iconSize('full',6));
+});

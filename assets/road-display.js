@@ -2,7 +2,9 @@
   // Draw advisory markers first so safety-critical reports stay above them.
   const priority={full:0,collision:1,stopped:2,debris:3,police:4,hold:5,incident:6,chain:7,lane:8,winter:9,work:10,cms:11,cctv:12,rwis:13};
   const priorityOrder=Object.keys(priority);
-  const drawOrder=priorityOrder.slice().reverse();
+  const winterControls=new Set(['chain','hold']);
+  const clusterOrder=['chain','hold',...priorityOrder.filter(kind=>!winterControls.has(kind))];
+  const drawOrder=clusterOrder.slice().reverse();
   const colors={full:'#ff737c',collision:'#ff9287',stopped:'#f4d07e',debris:'#f9bb74',police:'#acd6ff',hold:'#ff9c57',incident:'#ff9871',chain:'#9ddcff',
     lane:'#ffc06d',winter:'#c9e9ff',work:'#ffa254',cms:'#ffd26d',cctv:'#6fcaff',rwis:'#b5eab8'};
 
@@ -82,6 +84,7 @@
   }
 
   function iconSize(kind,zoom){
+    if(winterControls.has(kind))return zoom<10?23:26;
     const advisory=priority[kind]>=priority.cms;
     return (zoom<8?11:zoom<11?14:zoom<14?17:20)+(advisory?0:3);
   }
@@ -186,10 +189,10 @@
         if(cellSize>0){
           drawBuckets=Object.fromEntries(drawOrder.map(kind=>[kind,[]]));
           const cells=new Map();
-          for(const kind of priorityOrder){
+          for(const kind of clusterOrder){
             for(const pt of buckets[kind]){
               const gridCell=((pt.x/cellSize)|0)*65536+((pt.y/cellSize)|0);
-              const key=kind==='chain'?gridCell+.5:gridCell;
+              const key=winterControls.has(kind)?gridCell+.5:gridCell;
               const existing=cells.get(key);
               if(existing){
                 if(existing.items.length<30)existing.items.push(pt.item);
@@ -201,7 +204,7 @@
             }
           }
           for(const [key,point] of cells){
-            if(point.item.kind==='chain'&&cells.has(Math.floor(key))){
+            if(winterControls.has(point.item.kind)&&cells.has(Math.floor(key))){
               point.x+=cellSize*.5;
               point.y-=cellSize*.5;
             }
@@ -215,10 +218,10 @@
           if(!this.sprites.has(key))this.sprites.set(key,makeSprite(kind,edge,scale));
           const sprite=this.sprites.get(key);
           for(const point of drawBuckets[kind]){
-            if(highlight){
+            if(highlight||winterControls.has(kind)){
               ctx.beginPath();ctx.arc(point.x,point.y,edge*.55,0,Math.PI*2);
               ctx.fillStyle='#202733';ctx.fill();
-              ctx.lineWidth=2;ctx.strokeStyle='#fff0bc';ctx.stroke();
+              ctx.lineWidth=2;ctx.strokeStyle=winterControls.has(kind)?colors[kind]:'#fff0bc';ctx.stroke();
             }
             ctx.drawImage(sprite,point.x-edge/2,point.y-edge/2,edge,edge);
             this.points.push(point);

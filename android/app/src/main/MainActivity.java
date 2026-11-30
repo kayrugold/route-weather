@@ -832,6 +832,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
         @JavascriptInterface public boolean wifi() { return wifiConnected(); }
         @JavascriptInterface public boolean hasInternet() { return hasInternetConnection(); }
         @JavascriptInterface public String serviceOrigin() { return BuildConfig.SERVICE_ORIGIN; }
+        @JavascriptInterface public String appVersion() { return BuildConfig.VERSION_NAME; }
+        @JavascriptInterface public boolean isPreviewBuild() { return BuildConfig.DEBUG; }
         @JavascriptInterface public void locationStart(int id, boolean watch, int timeout, int maximumAge) {
             runOnUiThread(() -> {
                 if (web == null) return;
