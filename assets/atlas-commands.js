@@ -118,6 +118,9 @@
     }
 
     // 4. Map layers, radar, alerts, zoom, follow, theme
+    if (/^toggle\s+(?:the\s+)?(?:route\s+)?weather\s+points$/.test(lower)) {
+      return { action: 'weather_points', label: 'Weather points toggled' };
+    }
     if (/^(?:(?:hide|close|turn\s+off|disable|exit)\s+(?:the\s+)?(?:weather\s+)?radar|radar\s+off)$/.test(lower)) {
       return { action: 'radar_off', label: 'Radar off' };
     }

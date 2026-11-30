@@ -138,3 +138,12 @@ test('driving radar can be opened, zoomed by voice and exited directly', () => {
     assert.equal(parse('Router, ' + phrase).action, 'follow_me');
   }
 });
+
+test('Router toggles the route weather points through the command dispatcher', () => {
+  let visible = true;
+  const dispatcher = api.createDispatcher({weather_points: () => {visible = !visible;}});
+  for (const phrase of ['Router, toggle weather points', 'Router, toggle the route weather points']) {
+    assert.equal(dispatcher.handleTranscript(phrase, {requireWakeWord: true}).ok, true);
+    assert.equal(visible, phrase.includes('the route'));
+  }
+});
