@@ -95,8 +95,8 @@ function upstreamRequest(path, params) {
     if (query.length < 2 || query.length > 250) throw Error('Enter a valid address, town, or business.');
     const business = mode === 'places';
     upstream.pathname = '/search/2/' + (business ? 'search/' : 'geocode/') + encodeURIComponent(query) + '.json';
-    upstream.search = new URLSearchParams({countrySet: 'US', limit: '5', typeahead: 'false'});
-    if (business && (params.has('lat') || params.has('lon'))) {
+    upstream.search = new URLSearchParams({limit: '5', typeahead: 'false'});
+    if (params.has('lat') || params.has('lon')) {
       upstream.searchParams.set('lat', coordinate(params.get('lat'), 90));
       upstream.searchParams.set('lon', coordinate(params.get('lon'), 180));
     }

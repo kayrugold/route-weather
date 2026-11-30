@@ -186,9 +186,11 @@ public final class OfflineRouter {
             throw new CancellationException("Offline route cancelled.");
         }
         List<OsmNodeNamed> waypoints = new ArrayList<>(legCoords.size());
+        boolean regionalTurnRestrictions = false;
         for (int i = 0; i < legCoords.size(); i++) {
             double lon = legCoords.get(i)[0];
             double lat = legCoords.get(i)[1];
+            regionalTurnRestrictions |= NorthAmericaRegions.inferStateCode(lat, lon) == null;
             OsmNodeNamed wp = new OsmNodeNamed();
             wp.name = i == 0 ? "from" : (i == legCoords.size() - 1 ? "to" : "via" + i);
             wp.ilon = (int) Math.round((lon + 180.0) * 1_000_000.0);
@@ -199,7 +201,7 @@ public final class OfflineRouter {
         RoutingContext rc = new RoutingContext();
         rc.localFunction = profileFile.getAbsolutePath();
         rc.carMode = true;
-        rc.considerTurnRestrictions = false;
+        rc.considerTurnRestrictions = regionalTurnRestrictions;
         rc.memoryclass = memoryClass;
         rc.pass1coefficient = pass1Coeff;
         rc.pass2coefficient = 0;

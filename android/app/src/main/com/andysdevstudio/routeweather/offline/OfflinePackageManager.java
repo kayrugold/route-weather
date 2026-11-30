@@ -19,12 +19,16 @@ import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -53,6 +57,7 @@ public final class OfflinePackageManager {
     private final Listener listener;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Map<String, AtomicBoolean> cancelFlags = new ConcurrentHashMap<>();
+    private final Set<String> reusedDuringDownload = new HashSet<>();
 
     public OfflinePackageManager(Context context, Listener listener) {
         File base = context.getExternalFilesDir("offline-maps");
@@ -145,7 +150,7 @@ public final class OfflinePackageManager {
             String packageId = "unknown";
             try {
                 JSONObject pkg = new JSONObject(packageJsonSpec);
-                packageId = pkg.getString("id");
+                packageId = sanitizeFilename(pkg.getString("id"));
                 String version = pkg.optString("version", "1");
                 long requiredBytes = pkg.optLong("installedSizeBytes", pkg.optLong("downloadSizeBytes", 0L));
                 long available = getAvailableStorageBytes();
@@ -181,11 +186,27 @@ public final class OfflinePackageManager {
                     File targetDir = dirForKind(kind);
                     File partFile = new File(tmpDir, packageId + "_" + filename + ".part");
                     File targetFile = new File(targetDir, filename);
+                    String relativePath = kind + "/" + filename;
+                    if (installedRelativePaths.contains(relativePath)) throw new IOException("Duplicate package file: " + filename);
+                    installedRelativePaths.add(relativePath);
+
+                    synchronized (this) {
+                        if (expectedSize > 0 && !expectedSha256.isEmpty() && targetFile.isFile()
+                                && targetFile.length() == expectedSize && expectedSha256.equals(sha256Hex(targetFile))) {
+                            reusedDuringDownload.add(relativePath);
+                            completedBefore += expectedSize;
+                            partFile.delete();
+                            continue;
+                        }
+                    }
 
                     downloadWithResume(packageId, url, partFile, expectedSize, completedBefore, totalBytes, cancelled);
                     if (cancelled.get()) {
                         emit(packageId, "paused", completedBefore + partFile.length(), totalBytes, "Download paused.");
                         return;
+                    }
+                    if (expectedSize > 0 && partFile.length() != expectedSize) {
+                        throw new IOException("Incomplete download for " + filename + ". Retry to resume.");
                     }
 
                     if (!expectedSha256.isEmpty()) {
@@ -202,27 +223,13 @@ public final class OfflinePackageManager {
                     completedBefore += partFile.length();
                     stagedFiles.add(partFile);
                     targetFiles.add(targetFile);
-                    installedRelativePaths.add(kind + "/" + filename);
                 }
 
-                // Atomic swap into final directories
-                for (int i = 0; i < stagedFiles.size(); i++) {
-                    File staged = stagedFiles.get(i);
-                    File target = targetFiles.get(i);
-                    File backup = new File(target.getParentFile(), target.getName() + ".bak");
-                    if (backup.exists()) backup.delete();
-                    if (target.exists() && !target.renameTo(backup)) {
-                        target.delete();
-                    }
-                    if (!staged.renameTo(target)) {
-                        if (backup.exists()) backup.renameTo(target);
-                        throw new IOException("Atomic install failed for " + target.getName());
-                    }
-                    if (backup.exists()) backup.delete();
+                if (cancelled.get()) {
+                    emit(packageId, "paused", completedBefore, totalBytes, "Download paused.");
+                    return;
                 }
-
-                recordInstalledPackage(packageId, version, pkg.optString("name", packageId),
-                        completedBefore, installedRelativePaths);
+                installPackage(pkg, packageId, version, completedBefore, installedRelativePaths, stagedFiles, targetFiles);
                 emit(packageId, "installed", completedBefore, Math.max(totalBytes, completedBefore), "Installed and verified.");
                 if (listener != null) listener.onInstalledChanged();
             } catch (Exception e) {
@@ -230,35 +237,74 @@ public final class OfflinePackageManager {
                 emit(packageId, "error", 0, 0, e.getMessage() != null ? e.getMessage() : "Download failed.");
             } finally {
                 cancelFlags.remove(packageId);
+                synchronized (this) { reusedDuringDownload.clear(); }
             }
         });
     }
 
-    public boolean deletePackage(String packageId) {
+    private synchronized void installPackage(JSONObject pkg, String id, String version, long size,
+                                             List<String> paths, List<File> staged, List<File> targets) throws Exception {
+        List<File> backups = new ArrayList<>();
+        int moved = 0;
+        try {
+            for (int i = 0; i < staged.size(); i++) {
+                File target = targets.get(i);
+                File backup = target.isFile() ? new File(target.getParentFile(), target.getName() + ".bak") : null;
+                if (backup != null) atomicMove(target, backup);
+                backups.add(backup);
+                atomicMove(staged.get(i), target);
+                moved++;
+            }
+            recordInstalledPackage(pkg, id, version, size, paths);
+        } catch (Exception error) {
+            for (int i = backups.size() - 1; i >= 0; i--) {
+                try {
+                    if (i < moved) atomicMove(targets.get(i), staged.get(i));
+                    if (backups.get(i) != null) atomicMove(backups.get(i), targets.get(i));
+                } catch (IOException rollback) {
+                    error.addSuppressed(rollback);
+                }
+            }
+            throw error;
+        }
+        for (File backup : backups) if (backup != null) backup.delete();
+    }
+
+    private static void atomicMove(File from, File to) throws IOException {
+        Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    public synchronized boolean deletePackage(String packageId) {
         pauseDownload(packageId);
         try {
             JSONArray installed = readInstalledPackages();
             JSONArray kept = new JSONArray();
-            boolean removed = false;
+            Set<String> remove = new HashSet<>();
+            Set<String> retain = new HashSet<>(reusedDuringDownload);
             for (int i = 0; i < installed.length(); i++) {
                 JSONObject item = installed.getJSONObject(i);
-                if (packageId.equals(item.optString("id"))) {
-                    JSONArray paths = item.optJSONArray("files");
-                    if (paths != null) {
-                        for (int j = 0; j < paths.length(); j++) {
-                            File f = new File(rootDir, paths.getString(j));
-                            if (f.exists()) f.delete();
-                        }
+                boolean selected = packageId.equals(item.optString("id"));
+                JSONArray paths = item.optJSONArray("files");
+                if (paths != null) {
+                    for (int j = 0; j < paths.length(); j++) {
+                        (selected ? remove : retain).add(paths.getString(j));
                     }
-                    removed = true;
-                } else {
-                    kept.put(item);
                 }
+                if (!selected) kept.put(item);
             }
             // Clean up any partial files for this package
             File[] parts = tmpDir.listFiles((d, name) -> name.startsWith(packageId + "_"));
             if (parts != null) for (File p : parts) p.delete();
-            writeInstalledPackages(kept);
+            boolean removed = kept.length() != installed.length();
+            if (removed) {
+                writeInstalledPackages(kept);
+                remove.removeAll(retain);
+                for (String relative : remove) {
+                    int slash = relative.indexOf('/');
+                    if (slash > 0) new File(dirForKind(relative.substring(0, slash)),
+                            sanitizeFilename(relative.substring(slash + 1))).delete();
+                }
+            }
             if (removed && listener != null) listener.onInstalledChanged();
             return removed;
         } catch (Exception e) {
@@ -292,6 +338,12 @@ public final class OfflinePackageManager {
         try {
             int status = conn.getResponseCode();
             boolean append = (status == 206 && existing > 0);
+            if (status == 206) {
+                String range = conn.getHeaderField("Content-Range");
+                if (range == null || !range.startsWith("bytes " + existing + "-")) {
+                    throw new IOException("Map server returned an unexpected byte range.");
+                }
+            }
             if (status == 200) {
                 existing = 0L;
             } else if (status != 206) {
@@ -376,7 +428,7 @@ public final class OfflinePackageManager {
         }
     }
 
-    private void recordInstalledPackage(String id, String version, String name, long sizeBytes, List<String> files) throws Exception {
+    private void recordInstalledPackage(JSONObject pkg, String id, String version, long sizeBytes, List<String> files) throws Exception {
         JSONArray existing = readInstalledPackages();
         JSONArray next = new JSONArray();
         for (int i = 0; i < existing.length(); i++) {
@@ -386,10 +438,13 @@ public final class OfflinePackageManager {
         JSONObject entry = new JSONObject();
         entry.put("id", id);
         entry.put("version", version);
-        entry.put("name", name);
+        entry.put("name", pkg.optString("name", id));
         entry.put("installedBytes", sizeBytes);
         entry.put("installedAt", System.currentTimeMillis());
         entry.put("files", new JSONArray(files));
+        for (String key : new String[]{"area", "country", "countryCode", "countryCodes", "subregion", "bbox", "units", "drivingSide", "preferLocalNames"}) {
+            if (pkg.has(key)) entry.put(key, pkg.get(key));
+        }
         next.put(entry);
         writeInstalledPackages(next);
     }
@@ -399,10 +454,7 @@ public final class OfflinePackageManager {
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(array.toString().getBytes(StandardCharsets.UTF_8));
         }
-        if (installedFile.exists()) installedFile.delete();
-        if (!tmp.renameTo(installedFile)) {
-            throw new IOException("Could not update installed.json");
-        }
+        atomicMove(tmp, installedFile);
     }
 
     private static long directorySize(File dir) {

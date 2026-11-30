@@ -37,6 +37,8 @@ public final class OsmSearchExtractor {
         Path outPath = Path.of(args[1]);
         String defaultState = args.length >= 3 ? args[2] : "";
         boolean includeHouseNumbers = args.length >= 4 && "--include-house-numbers".equals(args[3]);
+        boolean international = args.length >= 5;
+        String[] languages = international && !args[4].isBlank() ? args[4].split(",") : new String[0];
 
         long t0 = System.currentTimeMillis();
         // Memory-mapped disk-backed node coordinate map (handles 500M+ nodes in <1 GB RAM!)
@@ -58,7 +60,7 @@ public final class OsmSearchExtractor {
                         writerRef[0].put(node.id(), packed);
                         Map<String, Object> tags = node.tags();
                         if (!tags.isEmpty()) {
-                            emitFeature(out, tags, node.lat(), node.lon(), defaultState, includeHouseNumbers, seenAddresses, counts);
+                            emitFeature(out, tags, node.lat(), node.lon(), defaultState, includeHouseNumbers, international, languages, seenAddresses, counts);
                         }
                     } else if (el instanceof OsmElement.Way way) {
                         if (writerRef[0] != null) {
@@ -91,12 +93,12 @@ public final class OsmSearchExtractor {
                                     if (!defaultState.isEmpty()) full += ", " + defaultState;
                                     int rank = highway.startsWith("motorway") || highway.startsWith("trunk") ? 45
                                             : highway.equals("primary") || highway.equals("secondary") ? 35 : 20;
-                                    writeRow(out, full, "Road", "street", "", lat, lon, rank, counts);
+                                    writeRow(out, full, "Road", "street", aliases(tags, languages), lat, lon, rank, counts);
                                 }
                             }
                             continue;
                         }
-                        emitFeature(out, tags, lat, lon, defaultState, includeHouseNumbers, seenAddresses, counts);
+                        emitFeature(out, tags, lat, lon, defaultState, includeHouseNumbers, international, languages, seenAddresses, counts);
                     }
                 }
             });
@@ -111,10 +113,23 @@ public final class OsmSearchExtractor {
     }
 
     private static void emitFeature(BufferedWriter out, Map<String, Object> tags, double lat, double lon,
-                                    String defaultState, boolean includeHouseNumbers, Set<String> seenAddresses, int[] counts) {
+                                    String defaultState, boolean includeHouseNumbers, boolean international,
+                                    String[] languages, Set<String> seenAddresses, int[] counts) {
         // 1. Places (cities, towns, villages, hamlets, suburbs)
         String place = str(tags, "place");
         String name = str(tags, "name");
+        if (international && includeHouseNumbers) {
+            String house = str(tags, "addr:housenumber");
+            String street = firstNonEmpty(str(tags, "addr:street"), str(tags, "addr:place"));
+            if (house != null && !street.isEmpty()) {
+                String city = firstNonEmpty(str(tags, "addr:city"), str(tags, "addr:town"), str(tags, "addr:village"));
+                String address = appendCityState(house + " " + street, city, str(tags, "addr:state"));
+                String postcode = str(tags, "addr:postcode");
+                if (postcode != null && !postcode.isBlank()) address += ", " + postcode;
+                String key = address.toLowerCase(Locale.ROOT) + "|" + Math.round(lat * 100) + "|" + Math.round(lon * 100);
+                if (seenAddresses.add(key)) writeRow(out, address, "Address", "address", "", lat, lon, 15, counts);
+            }
+        }
         if (place != null && name != null) {
             int rank = switch (place) {
                 case "city" -> 100;
@@ -127,7 +142,7 @@ public final class OsmSearchExtractor {
             if (rank > 0) {
                 String state = firstNonEmpty(str(tags, "is_in:state_code"), str(tags, "addr:state"), defaultState);
                 String display = state.isEmpty() ? name : (name + ", " + state);
-                writeRow(out, display, capitalize(place), "place", "", lat, lon, rank, counts);
+                writeRow(out, display, capitalize(place), "place", aliases(tags, languages), lat, lon, rank, counts);
                 return;
             }
         }
@@ -201,7 +216,7 @@ public final class OsmSearchExtractor {
         }
 
         // 3. Street Addresses (house number + street — optional, omitted by default to stay well under 5 GB nationwide)
-        if (!includeHouseNumbers) return;
+        if (!includeHouseNumbers || international) return;
         String house = str(tags, "addr:housenumber");
         String street = str(tags, "addr:street");
         if (house != null && street != null) {
@@ -211,6 +226,16 @@ public final class OsmSearchExtractor {
                 writeRow(out, display, "Address", "address", "", lat, lon, 15, counts);
             }
         }
+    }
+
+    private static String aliases(Map<String, Object> tags, String[] languages) {
+        Set<String> names = new java.util.LinkedHashSet<>();
+        String primary = str(tags, "name");
+        for (String language : languages) {
+            String alias = str(tags, "name:" + language);
+            if (alias != null && !alias.isBlank() && !alias.equals(primary)) names.add(alias);
+        }
+        return String.join(" ", names);
     }
 
     private static boolean isTruckStop(String name, String brand, Map<String, Object> tags) {

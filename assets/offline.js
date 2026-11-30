@@ -1,6 +1,7 @@
 const offlineRouteKey='route-weather-android-offline-route';
 const downloadedMapPreference='route-weather-android-show-downloaded-map';
 let offlineRoute=null,androidBaseMap,downloadedMapEnabled=false;
+window.routeWeatherOfflineRouteCoordinates=()=>trip?.route?.geometry?.coordinates??[];
 try{
   offlineRoute=JSON.parse(localStorage.getItem(offlineRouteKey));
   downloadedMapEnabled=!!offlineRoute&&localStorage.getItem(downloadedMapPreference)==='true';

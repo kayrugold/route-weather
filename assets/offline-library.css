@@ -1,0 +1,62 @@
+#offlineMapsDialog .offline-library-tabs {
+  display: flex;
+  gap: .5rem;
+  margin-block: .75rem;
+}
+
+#offlineMapsDialog .offline-library-tabs button[aria-pressed="true"],
+#offlineRouteFilter[aria-pressed="true"] {
+  color: #e9f6ff;
+  border-color: #61b8ed;
+  background: #174468;
+}
+
+#offlineLibrarySearch {
+  width: 100%;
+  margin-block: .25rem .55rem;
+}
+
+.offline-library-group {
+  margin-block: .4rem;
+  padding-inline-start: .6rem;
+  border-inline-start: 1px solid #52728a;
+}
+
+.offline-library-group > summary,
+.offline-library-settings > summary {
+  cursor: pointer;
+  padding-block: .55rem;
+}
+
+.offline-library-group > summary {
+  font-weight: 650;
+}
+
+.offline-library-settings {
+  margin-block-start: .75rem;
+  border-block-start: 1px solid #52728a;
+}
+
+#offlineMapsDialog .offline-pkg-row {
+  flex-wrap: wrap;
+}
+
+.offline-package-info {
+  flex: 1 1 13rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.offline-package-info small {
+  display: block;
+}
+
+.offline-package-info progress {
+  width: 100%;
+}
+
+.offline-package-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}

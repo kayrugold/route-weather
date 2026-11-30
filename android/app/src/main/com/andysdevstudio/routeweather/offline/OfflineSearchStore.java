@@ -60,13 +60,12 @@ public final class OfflineSearchStore implements Closeable {
             Collections.sort(all, Comparator.comparingDouble(c -> c.distanceMeters));
         } else {
             String trimmed = rawQuery == null ? "" : rawQuery.trim();
-            // Strip trailing 5-digit US ZIP code and country suffix if present (e.g. "Anderson, CA 96007, USA")
-            String noZip = trimmed.replaceAll("\\b\\d{5}(?:-\\d{4})?\\b", " ")
+            boolean northAmerica = nearLat == null || nearLon == null
+                    || NorthAmericaRegions.inferStateCode(nearLat, nearLon) != null;
+            String legacyQuery = trimmed.replaceAll("\\b\\d{5}(?:-\\d{4})?\\b", " ")
                     .replaceAll("(?i),?\\s*\\b(usa|united states|canada|mexico)\\b\\s*$", "")
                     .replaceAll("\\s+", " ").trim();
-
-            // Extract trailing state/province filter (e.g. "Anderson, CA" -> place="Anderson", state=CA)
-            ParsedQuery parsed = parseStateFilter(noZip);
+            ParsedQuery parsed = northAmerica ? parseStateFilter(legacyQuery) : new ParsedQuery(trimmed, null);
             String queryCore = parsed.queryWithoutState;
             NorthAmericaRegions.Region requestedRegion = parsed.region;
 
@@ -79,8 +78,11 @@ public final class OfflineSearchStore implements Closeable {
                 withoutHouse = hm.group(2).trim();
             }
 
-            // 1. Try queryCore (with state stripped so bare OSM towns like "Elizabethton" match FTS4)
-            runFtsPass(queryCore, requestedRegion, mode, nearLat, nearLon, all);
+            // Try a complete postcode first when there is no explicit legacy region.
+            if (requestedRegion == null && !trimmed.equals(queryCore)) {
+                runFtsPass(trimmed, null, mode, nearLat, nearLon, all);
+            }
+            if (all.isEmpty()) runFtsPass(queryCore, requestedRegion, mode, nearLat, nearLon, all);
 
             // 2. If user entered a house number and got no exact hits, search the street + city
             if (all.isEmpty() && houseNumber != null && !withoutHouse.isEmpty()) {
@@ -428,7 +430,7 @@ public final class OfflineSearchStore implements Closeable {
             java.util.regex.Pattern.compile("^(.+?)\\s+(?:in|near|at)\\s+(.+)$", java.util.regex.Pattern.CASE_INSENSITIVE);
     private static final java.util.regex.Pattern SUFFIX_CITY_SPLIT =
             java.util.regex.Pattern.compile(
-                    "^(.+?\\b(?:road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|lane|ln|court|ct|place|pl|circle|cir|way|wy|highway|hwy|parkway|pkwy|trail|trl|terrace|ter))\\s+([A-Za-z][A-Za-z\\s.-]{1,})$",
+                    "^(.+?\\b(?:road|rd|street|st|avenue|ave|boulevard|blvd|drive|dr|lane|ln|court|ct|place|pl|circle|cir|way|wy|highway|hwy|parkway|pkwy|trail|trl|terrace|ter))\\s+([\\p{L}][\\p{L}\\p{M}\\s.-]{1,})$",
                     java.util.regex.Pattern.CASE_INSENSITIVE);
 
     private static String[] splitStreetAndCity(String input) {
@@ -462,7 +464,8 @@ public final class OfflineSearchStore implements Closeable {
 
     static String expandAbbreviations(String raw) {
         if (raw == null) return "";
-        String cleaned = raw.trim().toLowerCase(Locale.US).replaceAll("[^a-z0-9\\s]", " ");
+        String cleaned = java.text.Normalizer.normalize(raw.trim(), java.text.Normalizer.Form.NFC)
+                .toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{M}\\p{N}\\s]", " ");
         String[] tokens = cleaned.split("\\s+");
         StringBuilder sb = new StringBuilder();
         for (String t : tokens) {

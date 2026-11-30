@@ -1,9 +1,28 @@
 (() => {
   const MANIFEST_URL_KEY = 'route-weather-offline-manifest-url';
   const DEFAULT_MANIFEST_URL = 'https://pub-4389a2be46a544d1a2a9390b67835338.r2.dev/offline-maps/manifest.json';
+  const UNITS_KEY = 'route-atlas-navigation-units';
 
   let catalog = null;
+  let catalogRequest = 0;
+  let view = "library";
+  let routeFilter = false;
+  let installedForUnits;
+  let catalogForUnits = [];
+  const expanded = new Map();
   const activeProgress = new Map();
+  let units = 'auto';
+  try { units = localStorage.getItem(UNITS_KEY) || 'auto'; } catch {}
+  function geographicPackages() {
+    installedForUnits ??= window.routeWeatherOffline?.getStatus()?.packages ?? [];
+    return [...installedForUnits, ...catalogForUnits];
+  }
+  window.routeWeatherLocalMapNames = coordinates => Boolean(window.routeWeatherMapCatalog.coverageAt(
+    geographicPackages().filter(pkg => pkg.preferLocalNames), coordinates));
+  window.routeWeatherNavigationUnits = coordinates => {
+    if (units === 'metric' || units === 'imperial') return units;
+    return window.routeWeatherMapCatalog.mapUnits(geographicPackages(), coordinates, navigator.language);
+  };
 
   function el(id) {
     return document.getElementById(id);
@@ -42,6 +61,7 @@
     if (!offline || !summaryEl) return;
 
     const st = offline.getStatus();
+    installedForUnits = st.packages ?? [];
     const mode = offline.getMode();
     const profile = offline.getProfile();
 
@@ -66,79 +86,71 @@
           : '');
     }
 
-    if (installedEl) {
-      const pkgs = Array.isArray(st.packages) ? st.packages : [];
-      if (!pkgs.length) {
-        installedEl.innerHTML = st.hasTiles || st.hasRouting || st.hasSearch
-          ? '<p class="help">Sideloaded offline map files detected on device storage and ready to use.</p>'
-          : '<p class="help">No downloadable packages installed yet. Download a region below or sideload the Northern California test package via USB.</p>';
-      } else {
-        installedEl.innerHTML = pkgs.map(pkg => `
-          <div class="offline-pkg-row">
-            <div>
-              <strong>${escHtml(pkg.name || pkg.id)}</strong><br>
-              <small>v${escHtml(pkg.version || '1')} · ${formatBytes(pkg.installedBytes || 0)}</small>
-            </div>
-            <button type="button" data-offline-delete="${escHtml(pkg.id)}">Delete</button>
-          </div>
-        `).join('');
-        installedEl.querySelectorAll('[data-offline-delete]').forEach(btn => {
-          btn.onclick = () => {
-            const id = btn.getAttribute('data-offline-delete');
-            if (!id) return;
-            offline.deletePackage(id);
-            renderDialog();
-          };
-        });
-      }
-    }
+    const library = window.routeWeatherMapCatalog;
+    const installed = new Map((st.packages || []).map(pkg => [pkg.id, pkg]));
+    const packages = library.availablePackages(catalog);
+    const byId = new Map(packages.map(pkg => [pkg.id, pkg]));
+    const query = el('offlineLibrarySearch').value;
+    const coordinates = window.routeWeatherOfflineRouteCoordinates?.() ?? [];
+    const routeButton = el('offlineRouteFilter');
+    routeButton.hidden = coordinates.length < 2;
+    if (routeButton.hidden) routeFilter = false;
+    routeButton.setAttribute('aria-pressed', String(routeFilter));
 
-    if (catalogEl) {
-      const pkgs = catalog?.packages || [];
-      if (!pkgs.length) {
-        catalogEl.innerHTML = '<p class="help">Tap <strong>Check catalog</strong> to fetch available state and Lower 48 packages from Cloudflare R2 once your bucket is live.</p>';
-      } else {
-        catalogEl.innerHTML = pkgs.map(pkg => {
-          const prog = activeProgress.get(pkg.id);
-          const pct = prog && prog.totalBytes > 0
-            ? Math.min(100, Math.round((prog.downloadedBytes / prog.totalBytes) * 100))
-            : 0;
-          const isDownloading = prog && (prog.state === 'downloading' || prog.state === 'verifying');
-          return `
-            <div class="offline-pkg-row">
-              <div style="flex:1;min-width:0">
-                <strong>${escHtml(pkg.name || pkg.id)}</strong><br>
-                <small>${formatBytes(pkg.downloadSizeBytes || pkg.installedSizeBytes || 0)} · v${escHtml(pkg.version || '')}</small>
-                ${prog ? `<div class="offline-prog-msg">${escHtml(prog.message || prog.state)}${prog.totalBytes > 0 ? ` (${pct}%)` : ''}</div>` : ''}
-                ${isDownloading ? `<progress max="100" value="${pct}" style="width:100%"></progress>` : ''}
-              </div>
-              <div style="display:flex;gap:6px;flex-shrink:0">
-                ${isDownloading
-                  ? `<button type="button" data-offline-pause="${escHtml(pkg.id)}">Pause</button>`
-                  : `<button type="button" class="primary" data-offline-download="${escHtml(pkg.id)}">Download</button>`}
-              </div>
-            </div>
-          `;
-        }).join('');
+    installedEl.hidden = view !== 'installed';
+    installedEl.innerHTML = installed.size ? [...installed.values()].map(pkg =>
+      renderPackage(byId.get(pkg.id) ?? pkg, pkg, st.available, true)).join('') :
+      `<p class="help">${st.hasTiles || st.hasRouting || st.hasSearch
+        ? 'Sideloaded map files are ready to use.' : 'No downloaded packages yet.'}</p>`;
 
-        catalogEl.querySelectorAll('[data-offline-download]').forEach(btn => {
-          btn.onclick = () => {
-            const id = btn.getAttribute('data-offline-download');
-            const pkg = pkgs.find(p => p.id === id);
-            if (!pkg) return;
-            try {
-              offline.downloadPackage(pkg);
-            } catch (err) {
-              activeProgress.set(id, { state: 'error', downloadedBytes: 0, totalBytes: 0, message: err.message });
-              renderDialog();
-            }
-          };
-        });
-        catalogEl.querySelectorAll('[data-offline-pause]').forEach(btn => {
-          btn.onclick = () => offline.pauseDownload(btn.getAttribute('data-offline-pause'));
-        });
-      }
+    el('offlineLibraryPanel').hidden = view !== 'library';
+    const candidates = routeFilter ? library.alongRoute(packages, installed, coordinates) : packages;
+    const groups = library.group(candidates, query, Boolean(catalog) && !routeFilter);
+    catalogEl.innerHTML = groups.length ? groups.map(group =>
+      renderGroup(group, [], Boolean(query.trim() || routeFilter), installed, st.available)).join('') :
+      `<p class="help">${routeFilter ? 'No missing catalog packages overlap the planned route.' :
+        catalog ? 'No downloadable maps match your search.' : 'Downloadable maps appear when the catalog loads.'}</p>`;
+
+    for (const button of document.querySelectorAll('[data-offline-view]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.offlineView === view));
     }
+  }
+
+  function renderGroup(group, parents, autoOpen, installed, available) {
+    const key = JSON.stringify([...parents, group.name]);
+    const empty = !group.children.size && !group.packages.length;
+    const open = autoOpen || (expanded.get(key) ?? (parents.length === 0 && !empty));
+    return `<details class="offline-library-group" data-offline-group="${escHtml(key)}"${open ? ' open' : ''}>
+      <summary>${group.flag ? `<span aria-hidden="true">${group.flag}</span> ` : ''}<bdi>${escHtml(group.name)}</bdi></summary>
+      ${[...group.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map(child =>
+        renderGroup(child, [...parents, group.name], autoOpen, installed, available)).join('')}
+      ${group.packages.map(pkg => renderPackage(pkg, installed.get(pkg.id), available)).join('')}
+      ${empty ? '<p class="help">No downloadable maps yet.</p>' : ''}
+    </details>`;
+  }
+
+  function renderPackage(pkg, installed, available, manage = false) {
+    const progress = activeProgress.get(pkg.id);
+    const running = ['queued', 'downloading', 'verifying'].includes(progress?.state);
+    const canPause = progress?.state === 'downloading';
+    const pct = progress?.totalBytes > 0 ? Math.min(100, Math.round(progress.downloadedBytes / progress.totalBytes * 100)) : 0;
+    const size = manage ? installed.installedBytes : window.routeWeatherMapCatalog.packageBytes(pkg);
+    const update = installed && pkg.version && pkg.version !== installed.version;
+    const id = escHtml(pkg.id);
+    const downloadLabel = progress?.state === 'paused' ? 'Resume' : update ? 'Update' : 'Download';
+    return `<div class="offline-pkg-row">
+      <div class="offline-package-info">
+        <strong><bdi>${escHtml(pkg.name || pkg.id)}</bdi></strong>
+        <small title="${Number(size || 0).toLocaleString()} bytes">${formatBytes(size)}
+          ${installed ? update ? ' · Update available' : ' · Installed' : ''}
+          ${pkg.version ? ' · ' + escHtml(pkg.version) : ''}</small>
+        ${progress ? `<div class="offline-prog-msg">${escHtml(progress.message || progress.state)}${running ? ` (${pct}%)` : ''}</div>` : ''}
+        ${running ? `<progress max="100" value="${pct}" aria-label="Download progress"></progress>` : ''}
+      </div><div class="offline-package-actions">
+        ${available && canPause ? `<button type="button" data-offline-pause="${id}">Pause</button>` : ''}
+        ${available && !running && (!installed || update) ? `<button type="button" class="primary" data-offline-download="${id}">${downloadLabel}</button>` : ''}
+        ${manage && available ? `<button type="button" data-offline-delete="${id}" ${running ? 'disabled' : ''}>Delete</button>` : ''}
+      </div></div>`;
   }
 
   async function refreshCatalog() {
@@ -149,14 +161,20 @@
       if (statusEl) statusEl.textContent = 'Manifest URL must start with https://';
       return;
     }
-    try { localStorage.setItem(MANIFEST_URL_KEY, url); } catch {}
+    const request = ++catalogRequest;
     if (statusEl) statusEl.textContent = 'Checking offline map catalog…';
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
       if (!res.ok) throw Error('Catalog server returned HTTP ' + res.status);
-      catalog = await res.json();
-      if (statusEl) statusEl.textContent = `Loaded ${(catalog.packages || []).length} package(s) · release ${catalog.releaseVersion || ''}`;
+      const next = await res.json();
+      if (!Array.isArray(next?.packages)) throw Error('Invalid map catalog');
+      if (request !== catalogRequest) return;
+      catalog = next;
+      catalogForUnits = window.routeWeatherMapCatalog.availablePackages(next);
+      try { localStorage.setItem(MANIFEST_URL_KEY, url); } catch {}
+      if (statusEl) statusEl.textContent = '';
     } catch (err) {
+      if (request !== catalogRequest) return;
       if (statusEl) statusEl.textContent = 'Catalog unavailable (' + (err.message || 'offline') + '). Sideloaded maps still work offline.';
     }
     renderDialog();
@@ -175,6 +193,7 @@
       window.AndroidRoute?.offlineReload?.();
       renderDialog();
       dialog.showModal();
+      if (!catalog) refreshCatalog();
     };
 
     el('offlineModeSelect')?.addEventListener('change', event => {
@@ -195,10 +214,59 @@
     });
 
     el('offlineCheckCatalogBtn')?.addEventListener('click', refreshCatalog);
+    const unitSelect = el('offlineUnitsSelect');
+    unitSelect.value = units;
+    unitSelect.addEventListener('change', () => {
+      units = unitSelect.value;
+      try { localStorage.setItem(UNITS_KEY, units); } catch {}
+      window.routeWeatherRefreshNavigationUnits?.();
+    });
 
+    el('offlineLibrarySearch').addEventListener('input', renderDialog);
+    el('offlineRouteFilter').addEventListener('click', () => {
+      routeFilter = !routeFilter;
+      renderDialog();
+    });
+    dialog.addEventListener('toggle', event => {
+      const group = event.target;
+      if (group.isConnected && group.dataset?.offlineGroup && !routeFilter && !el('offlineLibrarySearch').value.trim()) {
+        expanded.set(group.dataset.offlineGroup, group.open);
+      }
+    }, true);
+    dialog.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const data = button.dataset;
+      const offline = window.routeWeatherOffline;
+      if (data.offlineView) {
+        view = data.offlineView;
+        renderDialog();
+      } else if (data.offlineDelete) {
+        const pkg = offline.getStatus().packages?.find(item => item.id === data.offlineDelete);
+        if (pkg && window.confirm('Delete ' + (pkg.name || pkg.id) + ' from this device?')) {
+          if (offline.deletePackage(pkg.id)) activeProgress.delete(pkg.id);
+          else activeProgress.set(pkg.id, {state: 'error', message: 'Could not delete this map.'});
+          renderDialog();
+        }
+      } else if (data.offlinePause) {
+        offline.pauseDownload(data.offlinePause);
+      } else if (data.offlineDownload) {
+        const pkg = window.routeWeatherMapCatalog.availablePackages(catalog).find(item => item.id === data.offlineDownload);
+        if (!pkg) return;
+        try {
+          activeProgress.set(pkg.id, {state: 'queued', message: 'Queued for download.'});
+          offline.downloadPackage(pkg);
+          renderDialog();
+        } catch (error) {
+          activeProgress.set(pkg.id, {state: 'error', message: error.message});
+          renderDialog();
+        }
+      }
+    });
     bindOfflinePoiLayers();
 
     window.routeWeatherOffline?.onEvent(ev => {
+      if (ev.type === 'installed-changed') installedForUnits = ev.status?.packages ?? [];
       if (ev.type === 'progress' && ev.packageId) {
         activeProgress.set(ev.packageId, ev);
       }

@@ -24,13 +24,18 @@ public final class VerifyOfflineEngine {
     private static final double STOCKTON_LON = -121.2908;
 
     public static void main(String[] args) throws Exception {
-        if (args.length < 3) {
-            System.err.println("Usage: VerifyOfflineEngine <norcal.pmtiles> <segmentsDir> <profilesDir>");
+        if (args.length != 3 && args.length != 7) {
+            System.err.println("Usage: VerifyOfflineEngine <pmtiles> <segmentsDir> <profilesDir> [fromLat fromLon toLat toLon]");
             System.exit(1);
         }
         File pmtilesFile = new File(args[0]);
         File segmentsDir = new File(args[1]);
         File profilesDir = new File(args[2]);
+        boolean pilot = args.length == 7;
+        double fromLat = pilot ? Double.parseDouble(args[3]) : ANDERSON_LAT;
+        double fromLon = pilot ? Double.parseDouble(args[4]) : ANDERSON_LON;
+        double toLat = pilot ? Double.parseDouble(args[5]) : STOCKTON_LAT;
+        double toLon = pilot ? Double.parseDouble(args[6]) : STOCKTON_LON;
 
         // 1. Verify PMTilesReader
         System.out.println("=== 1. PMTilesReader Verification ===");
@@ -38,12 +43,13 @@ public final class VerifyOfflineEngine {
             System.out.printf(Locale.US, "PMTiles header: z%d..z%d bbox=[%.4f, %.4f, %.4f, %.4f] size=%.2f MB%n",
                     reader.minZoom, reader.maxZoom, reader.minLon, reader.minLat, reader.maxLon, reader.maxLat,
                     pmtilesFile.length() / (1024.0 * 1024.0));
-            for (int z : new int[]{7, 10, 12, 14}) {
-                int[] aTile = latLonToTile(ANDERSON_LAT, ANDERSON_LON, z);
-                int[] sTile = latLonToTile(STOCKTON_LAT, STOCKTON_LON, z);
+            int[] zooms = pilot ? new int[]{10, 12, Math.min(14, reader.maxZoom)} : new int[]{7, 10, 12, 14};
+            for (int z : zooms) {
+                int[] aTile = latLonToTile(fromLat, fromLon, z);
+                int[] sTile = latLonToTile(toLat, toLon, z);
                 byte[] aBytes = reader.getTile(z, aTile[0], aTile[1]);
                 byte[] sBytes = reader.getTile(z, sTile[0], sTile[1]);
-                System.out.printf(Locale.US, "  z%2d: Anderson (%d/%d) = %s | Stockton (%d/%d) = %s%n",
+                System.out.printf(Locale.US, "  z%2d: Start (%d/%d) = %s | Destination (%d/%d) = %s%n",
                         z, aTile[0], aTile[1], aBytes != null ? aBytes.length + " B" : "MISSING",
                         sTile[0], sTile[1], sBytes != null ? sBytes.length + " B" : "MISSING");
                 if (aBytes == null || sBytes == null) {
@@ -53,20 +59,21 @@ public final class VerifyOfflineEngine {
         }
 
         // 2. Verify BRouter Routing (Car & Truck)
-        System.out.println("\n=== 2. BRouter Offline Routing Verification (Anderson, CA -> Stockton, CA) ===");
-        for (String profileName : new String[]{"car-fast.brf", "truck.brf"}) {
+        System.out.println("\n=== 2. BRouter Offline Routing Verification ===");
+        String[] profiles = pilot ? new String[]{"car-fast.brf"} : new String[]{"car-fast.brf", "truck.brf"};
+        for (String profileName : profiles) {
             File profileFile = new File(profilesDir, profileName);
             List<OsmNodeNamed> wps = new ArrayList<>();
             OsmNodeNamed from = new OsmNodeNamed();
-            from.name = "Anderson, CA";
-            from.ilon = (int) Math.round((ANDERSON_LON + 180.0) * 1_000_000.0);
-            from.ilat = (int) Math.round((ANDERSON_LAT + 90.0) * 1_000_000.0);
+            from.name = "Start";
+            from.ilon = (int) Math.round((fromLon + 180.0) * 1_000_000.0);
+            from.ilat = (int) Math.round((fromLat + 90.0) * 1_000_000.0);
             wps.add(from);
 
             OsmNodeNamed to = new OsmNodeNamed();
-            to.name = "Stockton, CA";
-            to.ilon = (int) Math.round((STOCKTON_LON + 180.0) * 1_000_000.0);
-            to.ilat = (int) Math.round((STOCKTON_LAT + 90.0) * 1_000_000.0);
+            to.name = "Destination";
+            to.ilon = (int) Math.round((toLon + 180.0) * 1_000_000.0);
+            to.ilat = (int) Math.round((toLat + 90.0) * 1_000_000.0);
             wps.add(to);
 
             RoutingContext rc = new RoutingContext();
@@ -88,10 +95,10 @@ public final class VerifyOfflineEngine {
                 throw new IllegalStateException(profileName + " failed: " + engine.getErrorMessage());
             }
             String json = new FormatJson(rc).format(track);
-            double miles = track.distance / 1609.344;
+            double distance = track.distance / (pilot ? 1000.0 : 1609.344);
             double hours = track.getTotalSeconds() / 3600.0;
-            System.out.printf(Locale.US, "  %-13s: %.1f miles, %.2f hrs (%d s), %d track points, %d ms, GeoJSON=%d KB%n",
-                    profileName, miles, hours, track.getTotalSeconds(), track.nodes.size(), elapsed, json.length() / 1024);
+            System.out.printf(Locale.US, "  %-13s: %.1f %s, %.2f hrs (%d s), %d track points, %d ms, GeoJSON=%d KB%n",
+                    profileName, distance, pilot ? "km" : "miles", hours, track.getTotalSeconds(), track.nodes.size(), elapsed, json.length() / 1024);
         }
         System.out.println("\nALL OFFLINE ENGINE VERIFICATIONS PASSED.");
     }

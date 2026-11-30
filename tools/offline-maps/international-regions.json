@@ -1,0 +1,49 @@
+[
+  {
+    "id": "gb-rutland",
+    "name": "Rutland",
+    "area": "Europe",
+    "country": "United Kingdom",
+    "countryCode": "GB",
+    "subregion": "England",
+    "source": "europe/united-kingdom/england/rutland",
+    "bbox": [-0.85, 52.49, -0.42, 52.78],
+    "units": "imperial",
+    "drivingSide": "left"
+  },
+  {
+    "id": "in-north-east",
+    "name": "North-Eastern Zone",
+    "area": "Asia",
+    "country": "India",
+    "countryCode": "IN",
+    "source": "asia/india/north-eastern-zone",
+    "bbox": [87.9, 21.8, 97.5, 29.6],
+    "units": "metric",
+    "drivingSide": "left"
+  },
+  {
+    "id": "au-northern-territory",
+    "name": "Northern Territory",
+    "area": "Australia & Oceania",
+    "country": "Australia",
+    "countryCode": "AU",
+    "source": "australia-oceania/australia/northern-territory",
+    "bbox": [128.9, -26.1, 138.1, -10.8],
+    "units": "metric",
+    "drivingSide": "left"
+  },
+  {
+    "id": "il-ps",
+    "name": "Israel and Palestine",
+    "area": "Middle East",
+    "country": "Israel and Palestine",
+    "countryCodes": ["IL", "PS"],
+    "source": "asia/israel-and-palestine",
+    "bbox": [34.0, 29.4, 36.0, 33.4],
+    "nameLanguages": ["he", "ar", "en"],
+    "preferLocalNames": true,
+    "units": "metric",
+    "drivingSide": "right"
+  }
+]

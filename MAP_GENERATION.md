@@ -2,6 +2,30 @@
 
 All heavy OpenStreetMap preprocessing runs on a development laptop or CI build machine — **never** on the user's Android device.
 
+## International pilots
+
+`tools/offline-maps/international-regions.json` defines the local pilots for Rutland in the UK, India's North-Eastern Zone, Australia's Northern Territory, and Geofabrik's combined Israel and Palestine extract. Each entry defines the extract, geographic catalog fields, approximate bounds, driving side, and units. A region can also request alternate search names and local-language map labels. A catalog may include a country bundle, regional packages, or both.
+
+From the international worktree, point the builder at the existing `offline-build` cache and use the intended HTTPS origin in the local candidate catalog. The command writes files locally.
+
+```powershell
+node tools/offline-maps/build-international.mjs ../offline-build 2026.11-international-pilot https://pub-4389a2be46a544d1a2a9390b67835338.r2.dev/offline-maps
+```
+
+Pass one or more region IDs to build a subset. Add `--reuse-built-maps` to regenerate checksums and a candidate catalog from completed local PMTiles and search indexes. Routing URLs include the SHA-256 of the 5° BRouter tile so matching files can be shared across regions and releases. Their geographic coverage can extend beyond the map and search region.
+
+Use `VerifyOfflineEngine` with two coordinate pairs to test vector tile reads and a car route. Install an Android debug build before using the USB transfer helper. It verifies SHA-256 on both devices and targets the debug app package.
+
+```powershell
+node tools/offline-maps/sideload-pilot.mjs <adb.exe> <local-pilot-manifest.json>
+```
+
+Before requesting approval to publish, prepare a local merged catalog using a current R2 account inventory. Provide `accountBytes`, `catalogBytes`, and `objects` (a map of existing package object URLs to bytes). Include `monthlyClassA` and `monthlyClassB` from billing when available. The planner reports projected peak bytes, upload and download requests, and estimated Standard-tier cost. The default storage target is **9,000,000,000 bytes across the account**.
+
+```powershell
+node tools/offline-maps/prepare-map-publication.mjs <candidate.json> <live.json> <inventory.json> <local-merged.json> 9000000000 1000
+```
+
 ## 1. Hardware & Tool Requirements
 - **RAM:** 8–16 GB RAM (individual US states build comfortably with `-Xmx6g` to `-Xmx8g`; 24 GB RAM allows building California or multi-state regions in minutes).
 - **Disk:** ~15 GB free working space for regional builds (cleaned up after `.pmtiles` / `-search.db` / `.rd5` outputs are generated).

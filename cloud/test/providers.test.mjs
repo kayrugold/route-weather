@@ -80,6 +80,21 @@ test('SQLite cap is shared, and demo exhaustion leaves room for the app', async 
   sqlite.close();
 });
 
+test('standard address search accepts international coordinates without applying the truck search country filter', async () => {
+  const QUOTA = {getByName: () => ({fetch: async () => new Response(null, {status: 204})})};
+  const env = {QUOTA, TOMTOM_API_KEY: 'test-key'};
+  const req = request('/api/search?q=Oakham%2C%20UK&lat=52.6694&lon=-0.7288');
+  const res = await handleTomTom(req, '/search', env, 'app', async provider => {
+    const url = new URL(provider);
+    assert.equal(url.pathname, '/search/2/geocode/Oakham%2C%20UK.json');
+    assert.equal(url.searchParams.get('lat'), '52.6694');
+    assert.equal(url.searchParams.get('lon'), '-0.7288');
+    assert.equal(url.searchParams.has('countrySet'), false);
+    return Response.json({results: [{position: {lat: 52.67, lon: -0.73}, address: {freeformAddress: 'Oakham, UK'}}]});
+  });
+  assert.deepEqual(await res.json(), [{lat: 52.67, lon: -0.73, display_name: 'Oakham, UK'}]);
+});
+
 test('disabled browser traffic and unconfigured app requests fail before upstream', async () => {
   const env = {STUDIO_TRAFFIC: 'off'};
   assert.equal((await worker.fetch(request('/api/traffic/12/1/1'), env)).status, 404);

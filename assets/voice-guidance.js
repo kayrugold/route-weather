@@ -20,7 +20,14 @@
     return ordered.sort((a, b) => a.offset - b.offset);
   }
 
-  function approach(distance) {
+  function approach(distance, units) {
+    if (units === 'metric') {
+      if (distance >= 1000) {
+        const km = (Math.round(distance / 100) / 10).toFixed(1).replace(/\.0$/, '');
+        return 'In ' + km + (km === '1' ? ' kilometer, ' : ' kilometers, ');
+      }
+      return 'In about ' + Math.max(25, Math.round(distance / 25) * 25) + ' meters, ';
+    }
     if (distance > 320) {
       const miles = (Math.round(distance / 160.9344) / 10).toFixed(1).replace(/\.0$/, '');
       return 'In ' + miles + (miles === '1' ? ' mile, ' : ' miles, ');
@@ -31,7 +38,7 @@
   function createTracker(steps) {
     let index = 0, advance = false, last = null, paused = false;
     return {
-      update({distance, offRouteMeters, accuracy, speed, time}) {
+      update({distance, offRouteMeters, accuracy, speed, time, units}) {
         if (!Number.isFinite(distance) || !Number.isFinite(offRouteMeters) ||
           !Number.isFinite(accuracy) || accuracy > 80) {
           if (paused) return {};
@@ -66,7 +73,7 @@
             resumed,
             key: stepKey,
             interrupt: true,
-            text: step.endpoint || remaining <= 25 ? step.text : approach(remaining) + step.text,
+            text: step.endpoint || remaining <= 25 ? step.text : approach(remaining, units) + step.text,
           };
         }
         if (!step.endpoint && !advance && remaining <= clamp(metersPerSecond * 22, 150, 750)) {
@@ -75,7 +82,7 @@
             resumed,
             key: 'step-' + index + '-' + Math.round(step.offset) + ':advance',
             interrupt: false,
-            text: approach(remaining) + step.text,
+            text: approach(remaining, units) + step.text,
           };
         }
         return {resumed};

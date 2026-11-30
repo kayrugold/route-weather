@@ -99,7 +99,7 @@
         const id = ++nextRouteReq;
         const timer = setTimeout(() => {
           if (pendingRoutes.delete(id)) {
-            resolve(Response.json({ error: 'Offline route timed out. Try again or add a waypoint closer to an interstate.' }, { status: 504 }));
+            resolve(Response.json({ error: 'Offline route timed out. Try again or add a waypoint closer to a major road.' }, { status: 504 }));
           }
         }, 120000);
         pendingRoutes.set(id, resp => { clearTimeout(timer); resolve(resp); });
