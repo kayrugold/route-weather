@@ -2680,8 +2680,6 @@ function findNearestVectorRoad(latlng,maxPx=28){
   const tapWorld=map.project(latlng,zoom);
   const px=tapWorld.x-origin.x,py=tapWorld.y-origin.y;
   let best=null,bestScore=Infinity;
-  const labelCenter=map.getCenter();
-  const localNames=window.routeWeatherLocalMapNames?.([labelCenter.lng,labelCenter.lat]);
   streetGeometry(tiles,'transportation_name',scale,origin,(feature,geometry)=>{
     if(feature.type!==2)return;
     const rank=roadClasses.indexOf(feature.properties.class);
@@ -2713,22 +2711,27 @@ async function setDestinationFromRoad(road) {
   const gps=currentGpsLatLon();
   const destLabel=road.label||`${road.lat.toFixed(4)}, ${road.lon.toFixed(4)}`;
   const destPoint={lat:road.lat,lon:road.lon,label:destLabel};
+  $('end').value=destLabel;
+  pins.end={...destPoint,text:destLabel};
   if(gps){
     const startPoint={lat:gps.lat,lon:gps.lon,label:'Current location'};
     const startVal=`${gps.lat.toFixed(5)}, ${gps.lon.toFixed(5)}`;
-    const inputs={...(trip?.inputs||plannerInputs()),start:startVal,end:destLabel};
-    return buildTrip({endpoints:[startPoint,destPoint],inputs,vias:trip?.vias||[]});
+    if(trip){
+      const inputs={...trip.inputs,start:startVal,end:destLabel};
+      return buildTrip({endpoints:[startPoint,destPoint],inputs,vias:trip.vias||[]});
+    }
+    $('start').value=startVal;
+    pins.start={...startPoint,text:startVal};
+    return buildTrip();
   }
   if(trip?.endpoints?.[0]){
     const inputs={...trip.inputs,end:destLabel};
     return buildTrip({endpoints:[trip.endpoints[0],destPoint],inputs,vias:trip.vias||[]});
   }
-  const startText=$('start')?.value?.trim();
-  if(startText){
-    $('end').value=destLabel;
-    return buildTrip();
-  }
-  status('Enable GPS or enter a Start address in Plan Trip first.',true);
+  if($('start').value.trim())return buildTrip();
+  openPlanner();
+  $('routeStatus').textContent='Destination set. Enter a start or use your location.';
+  $('start').focus();
 }
 async function previewWaypoint(latlng) {
   if(planning||pinning)return;
@@ -4118,6 +4121,8 @@ function farInterstateLabels(zoom,origin,width,height,toScreen){
   return out;
 }
 function streetLabelCandidates(tiles,scale,origin,width,height,zoom,toScreen){
+  const labelCenter=map.getCenter();
+  const localNames=window.routeWeatherLocalMapNames?.([labelCenter.lng,labelCenter.lat]);
   const labels=[];
   let tileShieldCount=0;
   streetGeometry(tiles,'transportation_name',scale,origin,(feature,geometry)=>{
