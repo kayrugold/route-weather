@@ -1218,9 +1218,10 @@ async function buildTrip(routeEdit){
     if(!map)throw Error('The map has not loaded. Check your connection and reload.');
     const inputs=routeEdit?.inputs||plannerInputs();
     if(!inputs.start||!inputs.end)throw Error('Enter both a start and destination, or drop two map pins.');
-    const dep=routeEdit?trip.depart:$('departureMode').value==='now'?Date.now():new Date($('departure').value).getTime();
-    if(!routeEdit&&(!Number.isFinite(dep)||dep<Date.now()-60000||dep>Date.now()+6*86400000))throw Error('Choose a departure from now through the next six days, or select Leave now.');
-    const stops=routeEdit?trip.breaks:Number(inputs.breaks)||0;
+    const editingExistingTrip=Boolean(routeEdit&&trip);
+    const dep=editingExistingTrip?trip.depart:routeEdit?Date.now():$('departureMode').value==='now'?Date.now():new Date($('departure').value).getTime();
+    if(!editingExistingTrip&&(!Number.isFinite(dep)||dep<Date.now()-60000||dep>Date.now()+6*86400000))throw Error('Choose a departure from now through the next six days, or select Leave now.');
+    const stops=editingExistingTrip?trip.breaks:Number(inputs.breaks)||0;
     if(stops<0||stops>1440)throw Error('Stops must be between 0 and 1,440 minutes.');
 
     let endpoints=routeEdit?.endpoints;
@@ -1273,7 +1274,7 @@ async function buildTrip(routeEdit){
     trip={route,alternatives:Array.isArray(result.routes)?result.routes:[route],activeRouteIndex:0,points,breaks:stops,depart:dep,arrival:dep+route.duration*1000+stops*60000,fetched:Date.now(),inputs,endpoints,vias};
     resetVoiceGuidance();
     if(routeEdit)for(const id of Object.keys(inputs))$(id).value=inputs[id];
-    else rememberDestination(inputs.end);
+    if(!editingExistingTrip)rememberDestination(inputs.end);
     selected=0;
     if(typeof resetRouteProgress==='function')resetRouteProgress();
     if(pinning)$('pinMode').click();
