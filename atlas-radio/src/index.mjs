@@ -56,7 +56,7 @@ export default {
       const [client, server] = Object.values(pair);
       server.accept();
       server.send(JSON.stringify({type: 'echo_ready', service: 'atlas-radio', maxFrames: MAX_ECHO_FRAMES, ts: startedAt}));
-      server.addEventListener('message', ev => {
+      server.addEventListener('message', async ev => {
         try {
           if (Date.now() - startedAt > MAX_ECHO_DURATION_MS) {
             server.send(JSON.stringify({type: 'echo_limit', reason: 'duration'}));
@@ -75,8 +75,15 @@ export default {
             return;
           }
           // Echo binary audio frame ONLY back to this originating socket (with frame-count & size caps)
-          if (ev.data instanceof ArrayBuffer || ArrayBuffer.isView(ev.data)) {
-            const bytes = ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
+          let bytes = null;
+          if (ev.data instanceof ArrayBuffer) {
+            bytes = new Uint8Array(ev.data);
+          } else if (ArrayBuffer.isView(ev.data)) {
+            bytes = new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
+          } else if (ev.data && typeof ev.data.arrayBuffer === 'function') {
+            bytes = new Uint8Array(await ev.data.arrayBuffer());
+          }
+          if (bytes) {
             if (bytes.byteLength < 5 || bytes.byteLength > MAX_ECHO_FRAME_BYTES) return;
             if (echoedFrames >= MAX_ECHO_FRAMES) {
               server.send(JSON.stringify({type: 'echo_limit', reason: 'frames'}));
@@ -84,7 +91,7 @@ export default {
               return;
             }
             echoedFrames++;
-            server.send(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+            server.send(bytes);
           }
         } catch {}
       });
