@@ -481,9 +481,12 @@
     let txChunks = [];
     let txLastVoiceAt = 0;
     let txNoiseFloor = 0.004;
+    let txSpeechPeak = 0;
     let txTargetHandle = '';
     let pttDownAt = 0;
     let pttPointerId = null;
+    let pttPendingLatch = false;
+    let pttPendingStop = false;
 
     // VOX continuous hands-free state (never armed on startup)
     let voxArmed = false;
@@ -1482,14 +1485,26 @@
         diag.sampleRate = ctx.sampleRate || 0;
         refreshAndroidAudioDiag();
 
+        if (pttPendingStop && !latched && !fromVox) {
+          pttPendingStop = false;
+          pttPendingLatch = false;
+          if (stream !== voxStream) stream.getTracks().forEach(t => t.stop());
+          notifyAndroidAudio('idle', 5);
+          return false;
+        }
+        const shouldLatch = Boolean(latched || fromVox || pttPendingLatch);
+        pttPendingLatch = false;
+        pttPendingStop = false;
+
         txStream = stream;
         txActive = true;
-        txLatched = Boolean(latched || fromVox);
+        txLatched = shouldLatch;
         txHasSpoken = Boolean(fromVox);
         txTargetHandle = targetHandle || '';
         txStartedAt = Date.now();
         txLastVoiceAt = Date.now();
         txNoiseFloor = fromVox ? voxNoiseFloor : 0.004;
+        txSpeechPeak = 0;
         txChunks = [];
         diag.txClipped = false;
 
@@ -1564,13 +1579,22 @@
           setNeedleAngle(Math.min(1, metrics.rms * 4.2));
 
           const now = Date.now();
-          const adaptiveThresh = Math.max(baseThresh, Math.min(0.065, txNoiseFloor * 2.2));
+          // Speech-peak-relative + rolling noise floor threshold so Android AGC silence boost never holds TX open
+          if (metrics.rms < txNoiseFloor) {
+            txNoiseFloor = txNoiseFloor * 0.8 + metrics.rms * 0.2;
+          }
+          const peakFloor = txHasSpoken ? Math.min(0.055, txSpeechPeak * 0.24) : 0;
+          const adaptiveThresh = Math.max(baseThresh, Math.min(0.065, txNoiseFloor * 2.1), peakFloor);
           if (metrics.rms >= adaptiveThresh) {
-            txHasSpoken = true;
-            txLastVoiceAt = now;
+            // Ignore the brief tx_start chime bleed during the first 220ms
+            if ((now - txStartedAt) > 220 || fromVox) {
+              txHasSpoken = true;
+              txLastVoiceAt = now;
+              if (metrics.rms > txSpeechPeak) txSpeechPeak = metrics.rms;
+              else txSpeechPeak = txSpeechPeak * 0.992 + metrics.rms * 0.008;
+            }
           } else {
-            // Track steady cab background noise floor slowly without letting speech raise it
-            txNoiseFloor = txNoiseFloor * 0.96 + metrics.rms * 0.04;
+            txNoiseFloor = txNoiseFloor * 0.94 + metrics.rms * 0.06;
             if (txLatched) {
               if (txHasSpoken && (now - txStartedAt) > VAD_MIN_SPEECH_MS && (now - txLastVoiceAt) > silenceMs) {
                 flushFrame();
@@ -3340,14 +3364,24 @@
             return;
           }
           pttDownAt = Date.now();
+          pttPendingLatch = false;
+          pttPendingStop = false;
           startTransmit({ latched: false });
         });
         const onRelease = ev => {
           if (pttPointerId !== null && ev.pointerId !== pttPointerId) return;
           pttPointerId = null;
-          if (!pttDownAt || !txActive) return;
+          if (!pttDownAt) return;
           const heldMs = Date.now() - pttDownAt;
           pttDownAt = 0;
+          if (!txActive) {
+            // Finger lifted while startTransmit is still acquiring mic: remember tap-vs-hold intent!
+            if (txStarting) {
+              if (heldMs < 350) pttPendingLatch = true;
+              else pttPendingStop = true;
+            }
+            return;
+          }
           if (heldMs < 350) {
             // Quick tap -> switch into hands-free latched mode with VAD auto-release
             txLatched = true;

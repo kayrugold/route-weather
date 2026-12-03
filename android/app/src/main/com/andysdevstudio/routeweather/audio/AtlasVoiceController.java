@@ -289,6 +289,7 @@ public final class AtlasVoiceController {
         activeSessionId++;
         directListening = false;
         stopRecognizer();
+        if (micCoordinator != null) micCoordinator.exitVoiceCommand();
         callbacks.onDuckForListening(false);
         callbacks.onStateChanged(handsFreeEnabled ? "standby" : "idle", handsFreeEnabled);
         scheduleWakeResume();
@@ -297,6 +298,8 @@ public final class AtlasVoiceController {
     private void startDirectListenOnMain(boolean withTone) {
         mainHandler.removeCallbacks(resumeWakeTask);
         activeSessionId++;
+        // Notify mic coordinator BEFORE starting SpeechRecognizer so our own recognizer is not treated as an external app
+        if (micCoordinator != null) micCoordinator.enterVoiceCommand();
         // Release AudioRecord first so Android SpeechRecognizer gets clean mic access
         wakeEngine.stop();
         stopRecognizer();
@@ -454,6 +457,7 @@ public final class AtlasVoiceController {
                 recognizerActive = false;
                 boolean wasDirect = directListening;
                 directListening = false;
+                if (micCoordinator != null) micCoordinator.exitVoiceCommand();
                 callbacks.onDuckForListening(false);
                 if (wasDirect && error != SpeechRecognizer.ERROR_CLIENT
                     && error != SpeechRecognizer.ERROR_NO_MATCH
@@ -469,6 +473,7 @@ public final class AtlasVoiceController {
                 callbacks.onDuckForListening(false);
                 ArrayList<String> matches = results != null
                     ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                boolean dispatched = false;
                 if (matches != null && !matches.isEmpty()) {
                     JSONArray arr = new JSONArray();
                     for (String m : matches) {
@@ -477,10 +482,18 @@ public final class AtlasVoiceController {
                     if (arr.length() > 0) {
                         Log.i(TAG, "Command recognized: " + arr.toString());
                         callbacks.onTranscripts(arr.toString(), false);
+                        dispatched = true;
                     }
                 }
+                if (micCoordinator != null) micCoordinator.exitVoiceCommand();
                 callbacks.onStateChanged(handsFreeEnabled ? "standby" : "idle", handsFreeEnabled);
-                scheduleWakeResume();
+                // Give a dispatched command (such as "Router, transmit") a brief window to claim CB_TX before resuming wake-word
+                if (dispatched) {
+                    mainHandler.removeCallbacks(resumeWakeTask);
+                    mainHandler.postDelayed(resumeWakeTask, 550L);
+                } else {
+                    scheduleWakeResume();
+                }
             }
             @Override public void onPartialResults(Bundle partialResults) {}
             @Override public void onEvent(int eventType, Bundle params) {}

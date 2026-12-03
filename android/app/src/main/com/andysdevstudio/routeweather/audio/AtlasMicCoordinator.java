@@ -51,6 +51,7 @@ public final class AtlasMicCoordinator {
     private boolean manualSuspended = false;
     private boolean externalRecordingActive = false;
     private int ownWakeSessionId = -1;
+    private long lastVoiceCommandEndedAt = 0L;
 
     private final Runnable recoveryTask = this::runRecovery;
 
@@ -173,14 +174,16 @@ public final class AtlasMicCoordinator {
     public void enterVoiceCommand() {
         mainHandler.post(() -> {
             mainHandler.removeCallbacks(recoveryTask);
+            externalRecordingActive = false;
             transition(State.VOICE_COMMAND);
         });
     }
 
     public void exitVoiceCommand() {
         mainHandler.post(() -> {
+            lastVoiceCommandEndedAt = android.os.SystemClock.elapsedRealtime();
             if (state == State.VOICE_COMMAND) {
-                scheduleRecovery(300L);
+                scheduleRecovery(450L);
             }
         });
     }
@@ -191,16 +194,23 @@ public final class AtlasMicCoordinator {
      */
     public void acquireForCbTx(SherpaWakeWordEngine wakeEngine, AtlasAudioRouter router, Runnable onReady, Runnable onDenied) {
         mainHandler.post(() -> {
-            if (manualSuspended || isCallInProgress() || externalRecordingActive) {
+            boolean recentVoiceCmd = state == State.VOICE_COMMAND
+                || (android.os.SystemClock.elapsedRealtime() - lastVoiceCommandEndedAt) < 1200L;
+            if (manualSuspended || isCallInProgress() || (externalRecordingActive && !recentVoiceCmd)) {
                 if (onDenied != null) onDenied.run();
                 return;
             }
+            externalRecordingActive = false;
             mainHandler.removeCallbacks(recoveryTask);
             transition(State.CB_TX);
             listener.onRequestWakePause();
             handoffExec.execute(() -> {
                 if (wakeEngine != null) {
                     wakeEngine.stop();
+                }
+                if (recentVoiceCmd) {
+                    // Allow Android SpeechRecognizer a brief moment to finish releasing its mic session
+                    try { Thread.sleep(140L); } catch (InterruptedException ignored) {}
                 }
                 mainHandler.post(() -> {
                     if (state != State.CB_TX) {
@@ -256,8 +266,9 @@ public final class AtlasMicCoordinator {
                 }
             }
         }
+        boolean recentVoiceCmd = (android.os.SystemClock.elapsedRealtime() - lastVoiceCommandEndedAt) < 1200L;
         boolean callActive = isCallInProgress();
-        externalRecordingActive = otherAppRecording || ourWakeSilenced || callActive;
+        externalRecordingActive = callActive || (!recentVoiceCmd && (otherAppRecording || ourWakeSilenced));
 
         if (externalRecordingActive) {
             mainHandler.removeCallbacks(recoveryTask);
