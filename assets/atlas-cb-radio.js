@@ -581,21 +581,24 @@
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         if (kind === 'tx_start') {
+          const t0 = now + 0.025;
           osc.type = 'sine';
-          osc.frequency.setValueAtTime(620, now);
-          osc.frequency.exponentialRampToValueAtTime(880, now + 0.055);
-          gain.gain.setValueAtTime(0.08, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+          osc.frequency.setValueAtTime(660, t0);
+          osc.frequency.exponentialRampToValueAtTime(920, t0 + 0.075);
+          gain.gain.setValueAtTime(0.24, t0);
+          gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.095);
           osc.connect(gain); gain.connect(ctx.destination);
-          osc.start(now); osc.stop(now + 0.07);
+          osc.start(t0); osc.stop(t0 + 0.10);
         } else if (kind === 'roger') {
+          const t0 = now + 0.015;
           osc.type = 'sine';
-          osc.frequency.setValueAtTime(1080, now);
-          osc.frequency.setValueAtTime(860, now + 0.055);
-          gain.gain.setValueAtTime(0.075, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+          osc.frequency.setValueAtTime(1080, t0);
+          osc.frequency.setValueAtTime(860, t0 + 0.065);
+          gain.gain.setValueAtTime(0.24, t0);
+          gain.gain.setValueAtTime(0.24, t0 + 0.095);
+          gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.145);
           osc.connect(gain); gain.connect(ctx.destination);
-          osc.start(now); osc.stop(now + 0.12);
+          osc.start(t0); osc.stop(t0 + 0.15);
         } else if (kind === 'wx_alert') {
           // Crisp 1050 Hz NOAA Weather Radio attention tone (short & clear, non-jarring)
           osc.type = 'sine';
@@ -1694,7 +1697,10 @@
       if (!voxArmed) {
         notifyAndroidAudio('idle', 5);
       }
-      if (withRoger) playRadioTone('roger');
+      if (withRoger) {
+        // Delay roger beep slightly so Android finishes restoring MODE_NORMAL after getUserMedia teardown
+        setTimeout(() => playRadioTone('roger'), window.isRouteWeatherAndroid ? 110 : 0);
+      }
       syncStripUi();
       if ((state.bgCallMode || 'queue') === 'queue' && bgQueue.length) {
         setTimeout(() => drainBgQueue(), 320);
