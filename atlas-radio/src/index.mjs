@@ -41,17 +41,28 @@ export default {
       );
     }
 
-    // Private self-test echo WebSocket: /ws/echo (never relays to any other client)
+    // Private self-test echo WebSocket: /ws/echo (strictly isolated, never touches RadioRoom or other drivers)
     if (path === '/ws/echo') {
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
         return withCors(new Response('Expected WebSocket upgrade', {status: 426}), request);
       }
+      const MAX_ECHO_FRAMES = 160; // ~12.8s @ 80ms/frame
+      const MAX_ECHO_FRAME_BYTES = 8 * 1024;
+      const MAX_ECHO_DURATION_MS = 20_000;
+      const startedAt = Date.now();
+      let echoedFrames = 0;
+
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       server.accept();
-      server.send(JSON.stringify({type: 'echo_ready', service: 'atlas-radio', ts: Date.now()}));
+      server.send(JSON.stringify({type: 'echo_ready', service: 'atlas-radio', maxFrames: MAX_ECHO_FRAMES, ts: startedAt}));
       server.addEventListener('message', ev => {
         try {
+          if (Date.now() - startedAt > MAX_ECHO_DURATION_MS) {
+            server.send(JSON.stringify({type: 'echo_limit', reason: 'duration'}));
+            server.close(1000, 'Echo test duration limit');
+            return;
+          }
           if (typeof ev.data === 'string') {
             const msg = JSON.parse(ev.data);
             if (msg && msg.type === 'ping') {
@@ -59,16 +70,21 @@ export default {
             } else if (msg && msg.type === 'echo_start') {
               server.send(JSON.stringify({type: 'echo_started', ts: Date.now()}));
             } else if (msg && msg.type === 'echo_end') {
-              server.send(JSON.stringify({type: 'echo_ended', ts: Date.now()}));
+              server.send(JSON.stringify({type: 'echo_ended', frames: echoedFrames, ts: Date.now()}));
             }
             return;
           }
-          // Echo binary audio frame ONLY back to this originating socket
+          // Echo binary audio frame ONLY back to this originating socket (with frame-count & size caps)
           if (ev.data instanceof ArrayBuffer || ArrayBuffer.isView(ev.data)) {
             const bytes = ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
-            if (bytes.byteLength >= 5 && bytes.byteLength <= 64 * 1024) {
-              server.send(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+            if (bytes.byteLength < 5 || bytes.byteLength > MAX_ECHO_FRAME_BYTES) return;
+            if (echoedFrames >= MAX_ECHO_FRAMES) {
+              server.send(JSON.stringify({type: 'echo_limit', reason: 'frames'}));
+              server.close(1000, 'Echo test frame limit');
+              return;
             }
+            echoedFrames++;
+            server.send(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
           }
         } catch {}
       });

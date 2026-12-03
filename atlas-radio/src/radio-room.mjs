@@ -167,7 +167,17 @@ export class RadioRoom extends DurableObject {
       const src = message instanceof ArrayBuffer ? new Uint8Array(message) : new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
       if (src.byteLength < 5 || src.byteLength > 64 * 1024) return;
       if (meta.echoTestActive) {
-        // Private self-test: echo ONLY back to originating socket, NEVER relay to other drivers
+        // Private self-test: echo ONLY back to originating socket with strict frame/time caps, NEVER relay to other drivers
+        const elapsed = Date.now() - (meta.echoStartedAt || 0);
+        const count = Number(meta.echoFrames || 0);
+        if (elapsed > 20_000 || count >= 160 || src.byteLength > 8 * 1024) {
+          meta.echoTestActive = false;
+          this.setMeta(ws, meta);
+          this.sendJson(ws, {type: 'echo_ended', reason: 'limit', frames: count});
+          return;
+        }
+        meta.echoFrames = count + 1;
+        this.setMeta(ws, meta);
         try { ws.send(src.buffer.slice(src.byteOffset, src.byteOffset + src.byteLength)); } catch {}
         return;
       }
@@ -339,15 +349,18 @@ export class RadioRoom extends DurableObject {
 
       case 'echo_start': {
         meta.echoTestActive = true;
+        meta.echoStartedAt = Date.now();
+        meta.echoFrames = 0;
         this.setMeta(ws, meta);
-        this.sendJson(ws, {type: 'echo_started', ts: Date.now()});
+        this.sendJson(ws, {type: 'echo_started', ts: meta.echoStartedAt});
         break;
       }
 
       case 'echo_end': {
         meta.echoTestActive = false;
+        const frames = Number(meta.echoFrames || 0);
         this.setMeta(ws, meta);
-        this.sendJson(ws, {type: 'echo_ended', ts: Date.now()});
+        this.sendJson(ws, {type: 'echo_ended', frames, ts: Date.now()});
         break;
       }
 

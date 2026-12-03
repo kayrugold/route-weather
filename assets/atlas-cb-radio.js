@@ -212,15 +212,27 @@
     function schedule(ctx, destination, floatData, sampleRate, nowMs = Date.now(), rawPayload = null) {
       if (!ctx || !destination || !floatData?.length) return { scheduled: false, reason: 'invalid' };
 
-      // Duplicate frame guard (same payload fingerprint within 40ms)
+      // Duplicate frame guard: only suppress identical non-silent frames arriving within 25ms
+      // (so legitimate consecutive silence/pause frames in a cellular burst are never dropped).
       if (rawPayload && rawPayload.length > 0) {
-        const fp = frameFingerprint(rawPayload);
-        if (fp === lastFp && (nowMs - lastFpMs) < 40) {
-          stats.duplicateFrames++;
-          return { scheduled: false, reason: 'duplicate' };
+        let maxAbs = 0;
+        const step = floatData.length > 64 ? Math.floor(floatData.length / 64) : 1;
+        for (let i = 0; i < floatData.length; i += step) {
+          const av = Math.abs(floatData[i]);
+          if (av > maxAbs) maxAbs = av;
         }
-        lastFp = fp;
-        lastFpMs = nowMs;
+        if (maxAbs > 0.015) {
+          const fp = frameFingerprint(rawPayload);
+          if (fp === lastFp && (nowMs - lastFpMs) < 25) {
+            stats.duplicateFrames++;
+            return { scheduled: false, reason: 'duplicate' };
+          }
+          lastFp = fp;
+          lastFpMs = nowMs;
+        } else {
+          lastFp = 0;
+          lastFpMs = 0;
+        }
       }
 
       const durationSec = floatData.length / sampleRate;

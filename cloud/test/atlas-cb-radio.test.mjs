@@ -196,24 +196,33 @@ test('v0.43 RxScheduler prevents overlapping playback on burst resets and suppre
   };
 
   const sched = createRxScheduler();
-  const frameA = new Float32Array(960); // 80ms @ 12kHz
-  const rawA = new Uint8Array(960).fill(0x55);
+  const speechFrame = new Float32Array(960); // 80ms @ 12kHz non-silent speech
+  for (let i = 0; i < speechFrame.length; i++) speechFrame[i] = 0.25 * Math.sin(i * 0.2);
+  const rawSpeech = new Uint8Array(960).fill(0x55);
 
-  // Schedule 1st frame
-  const r1 = sched.schedule(fakeCtx, {}, frameA, 12000, 1000, rawA);
+  // Schedule 1st speech frame
+  const r1 = sched.schedule(fakeCtx, {}, speechFrame, 12000, 1000, rawSpeech);
   assert.equal(r1.scheduled, true);
   assert.equal(r1.event, 'initial');
 
-  // Identical duplicate frame arriving 10ms later must be suppressed
-  const dup = sched.schedule(fakeCtx, {}, frameA, 12000, 1010, rawA);
+  // Identical duplicate speech frame arriving 10ms later must be suppressed
+  const dup = sched.schedule(fakeCtx, {}, speechFrame, 12000, 1010, rawSpeech);
   assert.equal(dup.scheduled, false);
   assert.equal(dup.reason, 'duplicate');
   assert.equal(sched.getStats().duplicateFrames, 1);
 
+  // Consecutive legitimate silence frames arriving 10ms apart in a cellular burst MUST NOT be dropped
+  const silentFrame = new Float32Array(960); // all zeros
+  const rawSilence = new Uint8Array(960).fill(0xff);
+  const s1 = sched.schedule(fakeCtx, {}, silentFrame, 12000, 1020, rawSilence);
+  const s2 = sched.schedule(fakeCtx, {}, silentFrame, 12000, 1030, rawSilence);
+  assert.equal(s1.scheduled, true, 'first silence frame must play');
+  assert.equal(s2.scheduled, true, 'consecutive silence frame must not be dropped as duplicate');
+
   // Simulate a giant cellular burst of 10 distinct frames arriving at once (exceeding 650ms maxLead)
   for (let i = 0; i < 10; i++) {
     const raw = new Uint8Array(960).fill((i + 1) & 0xff);
-    sched.schedule(fakeCtx, {}, frameA, 12000, 1080 + i * 5, raw);
+    sched.schedule(fakeCtx, {}, speechFrame, 12000, 1080 + i * 5, raw);
   }
   assert.ok(sched.getStats().resets >= 1, 'expected burst to trigger clean scheduler reset');
   // Every node created before the reset MUST have been stopped so audio NEVER overlaps/echoes!
