@@ -3117,7 +3117,7 @@
         </div>
         <div class="cb-card">
           <h3>Audio Diagnostics &amp; Self-Test (While Parked)</h3>
-          <p class="cb-help" style="margin:0 0 6px;line-height:1.45">
+          <p id="cbDiagLiveSummary" class="cb-help" style="margin:0 0 6px;line-height:1.45">
             <strong>Mic:</strong> ${escHtml(micName)}<br>
             <strong>Output:</strong> ${escHtml(outName)}<br>
             <strong>Rate:</strong> ${escHtml(srText)} · <strong>Mic State:</strong> ${escHtml(diag.micState)}<br>
@@ -3458,7 +3458,22 @@
           if (infoJson) diag.audioDevices = JSON.parse(infoJson);
           if (diag.audioDevices?.micState) diag.micState = diag.audioDevices.micState;
         } catch {}
-        if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
+        // Update ONLY the diagnostics readout paragraph — never call renderDialog() here,
+        // because Android WebView native <select> popups trigger window focus changes!
+        const el = $id('cbDiagLiveSummary');
+        if (el) {
+          const micName = diag.audioDevices?.inputDevice || (window.isRouteWeatherAndroid ? 'Android default mic' : 'Browser microphone');
+          const outName = diag.audioDevices?.outputDevice || (window.isRouteWeatherAndroid ? 'Android active output' : 'Browser speaker');
+          const srText = diag.sampleRate ? `${diag.sampleRate} Hz → 12000 Hz µ-law` : '12000 Hz µ-law';
+          const rttText = diag.wsRttMs !== null ? `${diag.wsRttMs} ms` : '—';
+          el.innerHTML = `
+            <strong>Mic:</strong> ${escHtml(micName)}<br>
+            <strong>Output:</strong> ${escHtml(outName)}<br>
+            <strong>Rate:</strong> ${escHtml(srText)} · <strong>Mic State:</strong> ${escHtml(diag.micState)}<br>
+            <strong>Level:</strong> ${(diag.txPeak * 100).toFixed(0)}%${diag.txClipped ? ' (CLIPPING)' : ''} · <strong>RTT:</strong> ${escHtml(rttText)} · <strong>Jitter:</strong> ${diag.rxJitterMs} ms<br>
+            <strong>RX Underruns/Resets/Dups:</strong> ${diag.rxUnderruns} / ${diag.rxResets} / ${diag.rxDuplicates}
+          `;
+        }
       };
       window.atlasCbHardwarePtt = (action, keyCode, keyName) => {
         return handleHardwarePtt(action, keyCode, keyName);
