@@ -50,6 +50,27 @@
   }
 
   /**
+   * Merges encoded µ-law chunks and inserts a burst into the in-memory replay ring
+   * (capped at REPLAY_LIMIT = 3; never persisted to disk/localStorage).
+   */
+  function pushReplayBurst(ring, meta, chunks, sampleRate = ULAW_RATE, limit = REPLAY_LIMIT) {
+    if (!Array.isArray(ring) || !Array.isArray(chunks) || !chunks.length) return null;
+    const totalLen = chunks.reduce((a, b) => a + (b?.length || 0), 0);
+    if (totalLen <= 400) return null;
+    const merged = new Uint8Array(totalLen);
+    let off = 0;
+    for (const c of chunks) {
+      if (!c?.length) continue;
+      merged.set(c, off);
+      off += c.length;
+    }
+    const savedBurst = { ...meta, samples: merged, sampleRate: sampleRate || ULAW_RATE, ts: Date.now() };
+    ring.unshift(savedBurst);
+    if (ring.length > limit) ring.length = limit;
+    return savedBurst;
+  }
+
+  /**
    * Anti-aliased voice pre-conditioner + resampler -> 8-bit µ-law.
    * Applies:
    *  1. 1st-order 90 Hz high-pass filter (removes DC offset and truck cab diesel rumble)
@@ -457,6 +478,7 @@
     let txProcNode = null;
     let txSilentGain = null;
     let txFlushFn = null;
+    let txChunks = [];
     let txLastVoiceAt = 0;
     let txNoiseFloor = 0.004;
     let txTargetHandle = '';
@@ -1068,18 +1090,10 @@
           const rec = rxTalkers.get(key);
           rxTalkers.delete(key);
           if (rec && rec.chunks.length) {
-            const totalLen = rec.chunks.reduce((a, b) => a + b.length, 0);
-            if (totalLen > 400) {
-              const merged = new Uint8Array(totalLen);
-              let off = 0;
-              for (const c of rec.chunks) { merged.set(c, off); off += c.length; }
-              const savedBurst = { ...rec.meta, samples: merged, sampleRate: rec.sampleRate || ULAW_RATE, ts: Date.now() };
-              replayRing.unshift(savedBurst);
-              if (replayRing.length > REPLAY_LIMIT) replayRing.length = REPLAY_LIMIT;
+            const savedBurst = pushReplayBurst(replayRing, rec.meta, rec.chunks, rec.sampleRate || ULAW_RATE);
+            if (savedBurst && !rec.livePlayback && (rec.meta.groupType === 'FAM' || rec.meta.groupType === 'CMP')) {
               // If this was a background FAM/CMP call that was buffered instead of played live, enqueue it
-              if (!rec.livePlayback && (rec.meta.groupType === 'FAM' || rec.meta.groupType === 'CMP')) {
-                enqueueBgCall(savedBurst);
-              }
+              enqueueBgCall(savedBurst);
             }
           }
           const anyLiveTalker = [...rxTalkers.values()].find(r => r.livePlayback);
@@ -1476,6 +1490,7 @@
         txStartedAt = Date.now();
         txLastVoiceAt = Date.now();
         txNoiseFloor = fromVox ? voxNoiseFloor : 0.004;
+        txChunks = [];
         diag.txClipped = false;
 
         playRadioTone('tx_start');
@@ -1507,6 +1522,8 @@
 
         const flushFrame = () => {
           if (frameIdx <= 4) return;
+          // Retain encoded outgoing µ-law payload locally in memory for Say Again / needle-tap replay
+          txChunks.push(frameBuf.slice(4, frameIdx));
           const activeWs = sockets[slot];
           if (activeWs && activeWs.readyState === WebSocket.OPEN) {
             if (activeWs.bufferedAmount > WS_BACKPRESSURE_LIMIT) {
@@ -1603,6 +1620,20 @@
       if (txFlushFn) {
         try { txFlushFn(); } catch {}
         txFlushFn = null;
+      }
+      if (txChunks.length) {
+        const outgoingChunks = txChunks;
+        txChunks = [];
+        pushReplayBurst(replayRing, {
+          handle: state.handle || 'You',
+          channelId: state.channel,
+          channelLabel: formatChannelLabel(state.channel),
+          groupType: slot === 'fam' ? 'FAM' : slot === 'cmp' ? 'CMP' : 'PUB',
+          priority: currentPriority(),
+          distanceText: 'TX',
+          slot,
+          isSelfTx: true,
+        }, outgoingChunks, ULAW_RATE);
       }
       txActive = false;
       txLatched = false;
@@ -2396,6 +2427,8 @@
       if (!state.enabled) {
         if (voxArmed) disarmVox('');
         stopTransmit(false);
+        txChunks = [];
+        replayRing = [];
         stopRxPlayback();
         syncConnections();
         renderGroupPins();
@@ -3463,6 +3496,8 @@
         clearInterval(pingInterval);
         if (voxArmed) disarmVox('');
         stopTransmit(false);
+        txChunks = [];
+        replayRing = [];
         stopRxPlayback();
         closeSocket('pub');
         closeSocket('fam');
@@ -3482,6 +3517,7 @@
     createTxResampler,
     createRxScheduler,
     frameFingerprint,
+    pushReplayBurst,
     ULAW_RATE,
     TX_FRAME_SAMPLES,
   };

@@ -263,3 +263,41 @@ test('v0.43 supports 1, 2, 3, and 5 simultaneous talkers independently without i
     }
   }
 });
+
+test('v0.43 replayRing captures both outgoing TX and incoming RX encoded bursts with 3-item limit', () => {
+  const ctx = loadBrowserScript('../../assets/atlas-cb-radio.js');
+  const { pushReplayBurst, ULAW_RATE } = ctx.atlasCbRadio;
+
+  const ring = [];
+  // Tiny sub-400-byte key-click must not pollute replay history
+  const ignored = pushReplayBurst(ring, { handle: 'Andy', channelLabel: 'CH 19', isSelfTx: true }, [new Uint8Array(100)]);
+  assert.equal(ignored, null);
+  assert.equal(ring.length, 0);
+
+  // 1. Outgoing TX burst (2 x 960-byte encoded µ-law frames)
+  const tx1 = pushReplayBurst(
+    ring,
+    { handle: 'Andy', channelLabel: 'CH 19', isSelfTx: true },
+    [new Uint8Array(960).fill(0x55), new Uint8Array(960).fill(0x66)],
+    ULAW_RATE
+  );
+  assert.ok(tx1);
+  assert.equal(ring.length, 1);
+  assert.equal(ring[0].handle, 'Andy');
+  assert.equal(ring[0].isSelfTx, true);
+  assert.equal(ring[0].samples.length, 1920);
+  assert.equal(ring[0].samples[0], 0x55);
+  assert.equal(ring[0].samples[960], 0x66);
+
+  // 2. Incoming RX burst
+  pushReplayBurst(ring, { handle: 'Ted', channelLabel: 'CH 19', isSelfTx: false }, [new Uint8Array(960).fill(0x44)], ULAW_RATE);
+  assert.equal(ring.length, 2);
+  assert.equal(ring[0].handle, 'Ted');
+  assert.equal(ring[1].handle, 'Andy');
+
+  // 3. Another outgoing TX + another incoming RX -> oldest evicted, 3-item cap enforced
+  pushReplayBurst(ring, { handle: 'Andy', channelLabel: 'CH 19', isSelfTx: true }, [new Uint8Array(960).fill(0x33)], ULAW_RATE);
+  pushReplayBurst(ring, { handle: 'Dispatch', channelLabel: 'CMP', isSelfTx: false }, [new Uint8Array(960).fill(0x22)], ULAW_RATE);
+  assert.equal(ring.length, 3, 'replayRing must enforce 3-transmission limit');
+  assert.deepEqual(ring.map(b => b.handle), ['Dispatch', 'Andy', 'Ted']);
+});
