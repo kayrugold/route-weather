@@ -773,6 +773,10 @@ body.has-cb-radio {--map-controls-top:calc(62px + env(safe-area-inset-top))}
   background:#b8252d;border-color:#ff8a8f;color:#ffffff;
   box-shadow:0 0 0 3px rgba(255,90,95,.35);
 }
+#cbPttBtn.vox-armed {
+  background:#4a3914;border-color:#f2ce75;color:#fff6dd;
+  box-shadow:0 0 0 2px rgba(242,206,117,.28);
+}
 @media(max-width:420px) {
   #cbRadioStrip {gap:4px;padding:4px 6px}
   #cbChanBtn {padding:3px 7px}
@@ -4488,7 +4492,8 @@ function applyGpsView(mode){
   AndroidRoute.driving(gpsFollowing);
   if(!gpsFollowing)resetMapBearing();
   map.setView(gpsPosition,gpsFollowing?drivingZoom:map.getZoom(),{animate:false});
-  syncGpsControls();
+  if(gpsFollowing&&typeof showDriveCourse==='function')showDriveCourse();
+  else syncGpsControls();
 }
 function showGpsOverview(){
   gpsView='overview';gpsFollowing=false;
@@ -4520,6 +4525,7 @@ function cycleGpsView(){
   if(gpsView==='follow'){showGpsOverview();return}
   void startGpsLocation(gpsView==='center'?'follow':'center');
 }
+let previousDriveFix=null;
 let courseAnchor=null, driveCourse=null, compassCourse=null, headingSource='', lastDriveSpeed=null;
 let movingForHeading=false, bearingTarget=null, bearingFrame=0, lastCompassSample=0;
 const signedHeadingDelta=(to,from)=>((to-from+540)%360)-180;
@@ -4627,8 +4633,20 @@ function updateGpsMarkerHeading(){
 }
 function onGpsFix({coords,timestamp}){
   if(watch===null)return;
-  gpsPosition=[coords.latitude,coords.longitude];
-  gpsFixAt=Number.isFinite(timestamp)?timestamp:Date.now();
+  const position=[coords.latitude,coords.longitude];
+  const fixAt=Number.isFinite(timestamp)?timestamp:Date.now();
+  if(previousDriveFix){
+    const elapsed=(fixAt-previousDriveFix.time)/1000;
+    if(elapsed<=0)return;
+    const speed=Math.max(coords.speed??0,previousDriveFix.speed??0);
+    const uncertainty=(coords.accuracy??0)+(previousDriveFix.accuracy??0);
+    // Allow turns and fast travel while screening out short-lived jumps.
+    const moved=km([gpsPosition[1],gpsPosition[0]],[position[1],position[0]])*1000;
+    if(elapsed<4&&moved>Math.max(45,uncertainty+elapsed*(speed+20)))return;
+  }
+  gpsPosition=position;
+  gpsFixAt=fixAt;
+  previousDriveFix={time:fixAt,speed:coords.speed,accuracy:coords.accuracy};
   lastDriveSpeed=coords.speed;
   gpsAltitude=Number.isFinite(coords.altitude)&&!(coords.altitudeAccuracy>50)?coords.altitude:null;
   gpsGrade=gradeTracker.update(coords,timestamp);
@@ -4667,6 +4685,7 @@ function stopGpsFollow(){
   terrainAltitudeRequest=null;
   terrainAltitude=null;
   terrainAltitudeChecked=0;
+  previousDriveFix=null;
   courseAnchor=null;driveCourse=null;compassCourse=null;headingSource='';
   movingForHeading=false;lastDriveSpeed=null;lastCompassSample=0;
   clearLiveDriveEta();
@@ -6185,6 +6204,8 @@ function bindAtlasRouter(){
     cb_range:val=>atlasCbCtrl?.setRange(val),
     cb_tx_start:()=>atlasCbCtrl?.startTransmit(),
     cb_tx_stop:()=>atlasCbCtrl?.stopTransmit(),
+    cb_vox:val=>atlasCbCtrl?.setVoxEnabled?.(Boolean(val)),
+    cb_mic_mute:val=>atlasCbCtrl?.setMicMuted?.(Boolean(val)),
     wx_radio_toggle:()=>atlasCbCtrl?.toggleWxRadio(),
     wx_radio_stop:()=>atlasCbCtrl?.stopWxRadio(),
   });

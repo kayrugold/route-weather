@@ -34,14 +34,17 @@ public final class SherpaWakeWordEngine {
     public interface Listener {
         void onWakeWordDetected(String keyword);
         void onEngineReady(boolean ready);
+        default void onCaptureSessionChanged(int audioSessionId) {}
     }
 
     private final Context context;
     private final Listener listener;
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicBoolean capturing = new AtomicBoolean(false);
     private final AtomicBoolean released = new AtomicBoolean(false);
 
     private volatile KeywordSpotter spotter;
+    private volatile int activeAudioSessionId = -1;
     private Thread workerThread;
     private long lastTriggerAt = 0L;
 
@@ -95,6 +98,14 @@ public final class SherpaWakeWordEngine {
         return spotter != null && !released.get();
     }
 
+    public boolean isCapturing() {
+        return capturing.get();
+    }
+
+    public int getActiveAudioSessionId() {
+        return activeAudioSessionId;
+    }
+
     public synchronized void start() {
         if (released.get() || running.get()) return;
         if (spotter == null) return;
@@ -109,7 +120,7 @@ public final class SherpaWakeWordEngine {
         Thread t = workerThread;
         workerThread = null;
         if (t != null && t != Thread.currentThread()) {
-            try { t.join(500L); } catch (InterruptedException ignored) {}
+            try { t.join(800L); } catch (InterruptedException ignored) {}
         }
     }
 
@@ -148,6 +159,9 @@ public final class SherpaWakeWordEngine {
                 return;
             }
             int sessionId = recorder.getAudioSessionId();
+            activeAudioSessionId = sessionId;
+            capturing.set(true);
+            listener.onCaptureSessionChanged(sessionId);
             if (AcousticEchoCanceler.isAvailable()) {
                 try {
                     aec = AcousticEchoCanceler.create(sessionId);
@@ -219,6 +233,9 @@ public final class SherpaWakeWordEngine {
                 } catch (Exception ignored) {}
                 try { recorder.release(); } catch (Exception ignored) {}
             }
+            activeAudioSessionId = -1;
+            capturing.set(false);
+            listener.onCaptureSessionChanged(-1);
             Log.i(TAG, "Silent AudioRecord wake-word listening stopped");
         }
     }

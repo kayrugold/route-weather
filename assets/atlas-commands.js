@@ -230,6 +230,18 @@
     if (/^(?:end\s+transmission|stop\s+transmitting|over\s+and\s+out|close\s+mic|stop\s+talking)$/.test(lower)) {
       return { action: 'cb_tx_stop', label: 'CB Standby' };
     }
+    if (/^(?:enable|turn\s+on|start|arm)\s+(?:hands[\s-]*free\s+cb|cb\s+hands[\s-]*free|vox(?:\s+mode)?)$/.test(lower)) {
+      return { action: 'cb_vox', value: true, label: 'Hands-free CB on' };
+    }
+    if (/^(?:disable|turn\s+off|stop|disarm)\s+(?:hands[\s-]*free\s+cb|cb\s+hands[\s-]*free|vox(?:\s+mode)?)$/.test(lower)) {
+      return { action: 'cb_vox', value: false, label: 'Hands-free CB off' };
+    }
+    if (/^(?:mute)\s+(?:the\s+)?(?:mic|microphone|cb\s+mic|cb\s+microphone)$/.test(lower)) {
+      return { action: 'cb_mic_mute', value: true, label: 'Microphone muted' };
+    }
+    if (/^(?:unmute)\s+(?:the\s+)?(?:mic|microphone|cb\s+mic|cb\s+microphone)$/.test(lower)) {
+      return { action: 'cb_mic_mute', value: false, label: 'Microphone unmuted' };
+    }
 
     return null;
   }

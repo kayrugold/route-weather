@@ -14,6 +14,7 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.util.Log;
+import android.view.KeyEvent;
 
 import org.json.JSONArray;
 
@@ -37,12 +38,14 @@ public final class AtlasVoiceController {
         void onTranscripts(String candidatesJson, boolean requireWakeWord);
         void onMediaAction(String action);
         void onDuckForListening(boolean duck);
+        default void onHardwarePttEvent(String action, int keyCode, String keyName) {}
     }
 
     private final Context context;
     private final Callbacks callbacks;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final SherpaWakeWordEngine wakeEngine;
+    private AtlasMicCoordinator micCoordinator;
 
     private SpeechRecognizer recognizer;
     private boolean usingOnDeviceRecognizer;
@@ -54,11 +57,20 @@ public final class AtlasVoiceController {
     private boolean recognizerActive;
     private boolean suspendedForTts;
     private boolean suspendedForRadioTx;
+    private boolean suspendedByCoordinator;
     private int activeSessionId = 0;
+
+    // Opt-in Bluetooth / HID hardware PTT (strictly "off" by default to preserve media controls)
+    private String hwPttMode = "off"; // "off" | "headset_hook" | "media_toggle" | "custom"
+    private int hwPttKeyCode = 0;
+    private boolean hwPttHold = false;
+    private boolean hwPttLearning = false;
 
     private final Runnable resumeWakeTask = new Runnable() {
         @Override public void run() {
-            if (!callbacks.isResumed() || !handsFreeEnabled || directListening || suspendedForTts || suspendedForRadioTx) return;
+            if (!callbacks.isResumed() || !handsFreeEnabled || directListening
+                || suspendedForTts || suspendedForRadioTx || suspendedByCoordinator) return;
+            if (micCoordinator != null && !micCoordinator.canRunWakeWord()) return;
             if (!callbacks.hasRecordPermission()) return;
             if (wakeEngine.isReady()) {
                 wakeEngine.start();
@@ -75,7 +87,8 @@ public final class AtlasVoiceController {
         this.wakeEngine = new SherpaWakeWordEngine(this.context, new SherpaWakeWordEngine.Listener() {
             @Override public void onWakeWordDetected(String keyword) {
                 mainHandler.post(() -> {
-                    if (!AtlasVoiceController.this.callbacks.isResumed() || !handsFreeEnabled || directListening || suspendedForTts) {
+                    if (!AtlasVoiceController.this.callbacks.isResumed() || !handsFreeEnabled
+                        || directListening || suspendedForTts || suspendedForRadioTx || suspendedByCoordinator) {
                         return;
                     }
                     Log.i(TAG, "Wake word '" + keyword + "' -> starting one-shot command capture");
@@ -86,14 +99,104 @@ public final class AtlasVoiceController {
                 if (ready) {
                     mainHandler.post(() -> {
                         if (handsFreeEnabled && AtlasVoiceController.this.callbacks.isResumed()
-                            && !directListening && !suspendedForTts && AtlasVoiceController.this.callbacks.hasRecordPermission()) {
+                            && !directListening && !suspendedForTts && !suspendedForRadioTx
+                            && !suspendedByCoordinator && AtlasVoiceController.this.callbacks.hasRecordPermission()
+                            && (micCoordinator == null || micCoordinator.canRunWakeWord())) {
                             wakeEngine.start();
                             AtlasVoiceController.this.callbacks.onStateChanged("standby", true);
                         }
                     });
                 }
             }
+            @Override public void onCaptureSessionChanged(int audioSessionId) {
+                if (micCoordinator != null) {
+                    micCoordinator.setOwnWakeSessionId(audioSessionId);
+                }
+            }
         });
+    }
+
+    public void attachMicCoordinator(AtlasMicCoordinator coordinator) {
+        this.micCoordinator = coordinator;
+    }
+
+    public SherpaWakeWordEngine getWakeEngine() {
+        return wakeEngine;
+    }
+
+    public void setSuspendedByCoordinator(boolean suspended) {
+        mainHandler.post(() -> {
+            suspendedByCoordinator = suspended;
+            if (suspended) {
+                mainHandler.removeCallbacks(resumeWakeTask);
+                wakeEngine.stop();
+                stopRecognizer();
+                if (directListening) {
+                    directListening = false;
+                    callbacks.onDuckForListening(false);
+                }
+            } else {
+                scheduleWakeResume();
+            }
+        });
+    }
+
+    public void setHardwarePttConfig(String mode, int keyCode, boolean hold) {
+        mainHandler.post(() -> {
+            this.hwPttMode = (mode != null && !mode.isEmpty()) ? mode : "off";
+            this.hwPttKeyCode = keyCode;
+            this.hwPttHold = hold;
+        });
+    }
+
+    public void setHardwarePttLearn(boolean learning) {
+        mainHandler.post(() -> this.hwPttLearning = learning);
+    }
+
+    /** Handles hardware Bluetooth / HID key events when opt-in HW PTT or learn mode is enabled. */
+    public boolean handleHardwareKeyEvent(KeyEvent event) {
+        if (event == null) return false;
+        int code = event.getKeyCode();
+        int action = event.getAction();
+        // Never hijack volume, power, back, home, or call keys
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
+            || code == KeyEvent.KEYCODE_VOLUME_MUTE || code == KeyEvent.KEYCODE_BACK
+            || code == KeyEvent.KEYCODE_HOME || code == KeyEvent.KEYCODE_POWER
+            || code == KeyEvent.KEYCODE_CALL || code == KeyEvent.KEYCODE_ENDCALL) {
+            return false;
+        }
+        if (hwPttLearning) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                hwPttLearning = false;
+                callbacks.onHardwarePttEvent("toggle", code, KeyEvent.keyCodeToString(code));
+                return true;
+            }
+            return true;
+        }
+        if ("off".equals(hwPttMode)) return false;
+
+        boolean matches = false;
+        if ("headset_hook".equals(hwPttMode)) {
+            matches = (code == KeyEvent.KEYCODE_HEADSETHOOK);
+        } else if ("media_toggle".equals(hwPttMode)) {
+            matches = (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_MEDIA_PLAY || code == KeyEvent.KEYCODE_MEDIA_PAUSE);
+        } else if ("custom".equals(hwPttMode) && hwPttKeyCode > 0) {
+            matches = (code == hwPttKeyCode);
+        }
+        if (!matches) return false;
+
+        if (hwPttHold) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                callbacks.onHardwarePttEvent("down", code, KeyEvent.keyCodeToString(code));
+            } else if (action == KeyEvent.ACTION_UP) {
+                callbacks.onHardwarePttEvent("up", code, KeyEvent.keyCodeToString(code));
+            }
+            return true;
+        }
+        if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            callbacks.onHardwarePttEvent("toggle", code, KeyEvent.keyCodeToString(code));
+        }
+        return true;
     }
 
     private void initToneGenerator() {
@@ -108,6 +211,15 @@ public final class AtlasVoiceController {
         try {
             mediaSession = new MediaSession(context, "RouteWeatherAtlas");
             mediaSession.setCallback(new MediaSession.Callback() {
+                @Override public boolean onMediaButtonEvent(Intent mediaButtonIntent) {
+                    if (mediaButtonIntent != null) {
+                        KeyEvent ke = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                        if (ke != null && handleHardwareKeyEvent(ke)) {
+                            return true;
+                        }
+                    }
+                    return super.onMediaButtonEvent(mediaButtonIntent);
+                }
                 @Override public void onPlay() { callbacks.onMediaAction("media_play"); }
                 @Override public void onPause() { callbacks.onMediaAction("media_pause"); }
                 @Override public void onStop() { callbacks.onMediaAction("media_pause"); }
@@ -301,7 +413,9 @@ public final class AtlasVoiceController {
 
     private void scheduleWakeResume() {
         mainHandler.removeCallbacks(resumeWakeTask);
-        if (handsFreeEnabled && !directListening && !suspendedForTts && !suspendedForRadioTx && callbacks.isResumed()) {
+        if (handsFreeEnabled && !directListening && !suspendedForTts && !suspendedForRadioTx
+            && !suspendedByCoordinator && callbacks.isResumed()
+            && (micCoordinator == null || micCoordinator.canRunWakeWord())) {
             mainHandler.postDelayed(resumeWakeTask, RESUME_WAKE_DELAY_MS);
         }
     }

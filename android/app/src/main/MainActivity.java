@@ -50,6 +50,8 @@ import android.widget.FrameLayout;
 import org.json.JSONObject;
 
 import com.andysdevstudio.routeweather.audio.AtlasAudioManager;
+import com.andysdevstudio.routeweather.audio.AtlasAudioRouter;
+import com.andysdevstudio.routeweather.audio.AtlasMicCoordinator;
 import com.andysdevstudio.routeweather.audio.AtlasVoiceController;
 import com.andysdevstudio.routeweather.nav.NavigationIntentParser;
 import com.andysdevstudio.routeweather.offline.OfflineEngine;
@@ -118,6 +120,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private final Handler locationHandler = new Handler(Looper.getMainLooper());
     private final Map<Integer, LocationRequest> locations = new HashMap<>();
     private AtlasAudioManager audioManager;
+    private AtlasAudioRouter audioRouter;
+    private AtlasMicCoordinator micCoordinator;
     private AtlasVoiceController voiceController;
     private boolean pendingListenAfterGrant;
     private boolean pendingHandsFreeAfterGrant;
@@ -290,7 +294,48 @@ public final class MainActivity extends Activity implements SensorEventListener 
             @Override public void onDuckForListening(boolean duck) {
                 runOnUiThread(() -> duckYtMedia(duck));
             }
+            @Override public void onHardwarePttEvent(String action, int keyCode, String keyName) {
+                runOnUiThread(() -> {
+                    if (web != null) {
+                        web.evaluateJavascript("window.atlasCbHardwarePtt?.("
+                            + JSONObject.quote(action) + "," + keyCode + "," + JSONObject.quote(keyName) + ")", null);
+                    }
+                });
+            }
         });
+        audioRouter = new AtlasAudioRouter(this, diagJson -> runOnUiThread(() -> {
+            if (web != null) {
+                String fullJson = audioRouter != null && micCoordinator != null
+                    ? audioRouter.getDiagnosticsJson(micCoordinator.getStateName(), micCoordinator.isManualSuspended())
+                    : diagJson;
+                web.evaluateJavascript("window.atlasAudioDeviceChanged?.(" + JSONObject.quote(fullJson) + ")", null);
+            }
+        }));
+        micCoordinator = new AtlasMicCoordinator(this, new AtlasMicCoordinator.Listener() {
+            @Override public void onMicStateChanged(AtlasMicCoordinator.State st) {
+                runOnUiThread(() -> {
+                    if (web != null && audioRouter != null) {
+                        String fullJson = audioRouter.getDiagnosticsJson(st.name().toLowerCase(), micCoordinator.isManualSuspended());
+                        web.evaluateJavascript("window.atlasAudioDeviceChanged?.(" + JSONObject.quote(fullJson) + ")", null);
+                    }
+                });
+            }
+            @Override public void onExternalInterrupt(String reason) {
+                runOnUiThread(() -> {
+                    if (audioRouter != null) audioRouter.exitTxRouting();
+                    if (web != null) {
+                        web.evaluateJavascript("window.atlasCbMicInterrupted?.(" + JSONObject.quote(reason) + ")", null);
+                    }
+                });
+            }
+            @Override public void onRequestWakePause() {
+                if (voiceController != null) voiceController.setSuspendedByCoordinator(true);
+            }
+            @Override public void onRequestWakeResume() {
+                if (voiceController != null) voiceController.setSuspendedByCoordinator(false);
+            }
+        });
+        voiceController.attachMicCoordinator(micCoordinator);
         captureNavigationIntent(getIntent(), false);
         offlineEngine = new OfflineEngine(this, new OfflinePackageManager.Listener() {
             @Override public void onProgress(String packageId, String state, long downloadedBytes, long totalBytes, String message) {
@@ -796,13 +841,74 @@ public final class MainActivity extends Activity implements SensorEventListener 
         }
         @JavascriptInterface public void cbSetAudioState(String state, int priority) {
             runOnUiThread(() -> {
+                boolean isTx = "tx".equals(state);
+                boolean isRx = "rx".equals(state);
                 if (voiceController != null) {
-                    voiceController.setSuspendedForRadioTx("tx".equals(state));
+                    voiceController.setSuspendedForRadioTx(isTx);
+                }
+                if (audioRouter != null) {
+                    if (isTx) audioRouter.enterTxRouting();
+                    else if (isRx) audioRouter.ensureRxRouting();
+                    else audioRouter.exitTxRouting();
+                }
+                if (micCoordinator != null && !isTx) {
+                    micCoordinator.releaseCbTx(audioRouter);
                 }
                 if (audioManager != null) {
                     audioManager.setRadioState(state, priority);
                 }
             });
+        }
+        @JavascriptInterface public void cbAcquireMic(int reqId, int priority) {
+            runOnUiThread(() -> {
+                if (voiceController != null) {
+                    voiceController.setSuspendedForRadioTx(true);
+                }
+                if (audioManager != null) {
+                    audioManager.setRadioState("tx", priority);
+                }
+                if (micCoordinator != null && voiceController != null) {
+                    micCoordinator.acquireForCbTx(
+                        voiceController.getWakeEngine(),
+                        audioRouter,
+                        () -> {
+                            if (web != null) {
+                                String info = audioRouter != null
+                                    ? audioRouter.getDiagnosticsJson(micCoordinator.getStateName(), micCoordinator.isManualSuspended())
+                                    : "{\"ok\":true}";
+                                web.evaluateJavascript("window.atlasCbMicReady?.(" + reqId + "," + JSONObject.quote(info) + ")", null);
+                            }
+                        },
+                        () -> {
+                            if (voiceController != null) voiceController.setSuspendedForRadioTx(false);
+                            if (audioManager != null) audioManager.setRadioState("idle", 5);
+                            if (web != null) {
+                                web.evaluateJavascript("window.atlasCbMicReady?.(" + reqId + ",\"{\\\"ok\\\":false,\\\"reason\\\":\\\"Microphone busy in another app or paused\\\"}\")", null);
+                            }
+                        }
+                    );
+                } else if (web != null) {
+                    web.evaluateJavascript("window.atlasCbMicReady?.(" + reqId + ",\"{\\\"ok\\\":true}\")", null);
+                }
+            });
+        }
+        @JavascriptInterface public String cbGetAudioDiagnostics() {
+            if (audioRouter == null) return "{}";
+            String st = micCoordinator != null ? micCoordinator.getStateName() : "idle";
+            boolean paused = micCoordinator != null && micCoordinator.isManualSuspended();
+            return audioRouter.getDiagnosticsJson(st, paused);
+        }
+        @JavascriptInterface public void cbSetAudioRoute(String route) {
+            if (audioRouter != null) audioRouter.setRoutePreference(route);
+        }
+        @JavascriptInterface public void cbSetManualMicSuspended(boolean suspended) {
+            if (micCoordinator != null) micCoordinator.setManualSuspended(suspended);
+        }
+        @JavascriptInterface public void cbSetHardwarePttConfig(String mode, int keyCode, boolean hold) {
+            if (voiceController != null) voiceController.setHardwarePttConfig(mode, keyCode, hold);
+        }
+        @JavascriptInterface public void cbSetHardwarePttLearn(boolean learning) {
+            if (voiceController != null) voiceController.setHardwarePttLearn(learning);
         }
         @JavascriptInterface public boolean cbHasMicPermission() {
             return hasAudioPermission();
@@ -1065,9 +1171,43 @@ public final class MainActivity extends Activity implements SensorEventListener 
     }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
-    @Override protected void onResume() { super.onResume(); resumed = true; web.onResume(); updateCompassRegistration(); if (voiceController != null) voiceController.onResume(); }
-    @Override protected void onPause() { resumed = false; stopVoice(); if (voiceController != null) voiceController.onPause(); updateCompassRegistration(); web.onPause(); super.onPause(); }
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (micCoordinator != null) micCoordinator.onWindowFocusChanged(hasFocus);
+    }
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (voiceController != null && voiceController.handleHardwareKeyEvent(event)) {
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        web.onResume();
+        updateCompassRegistration();
+        if (micCoordinator != null) micCoordinator.onActivityResumed(true);
+        if (voiceController != null) voiceController.onResume();
+        if (audioRouter != null) audioRouter.ensureRxRouting();
+    }
+    @Override protected void onPause() {
+        resumed = false;
+        stopVoice();
+        if (micCoordinator != null) micCoordinator.onActivityResumed(false);
+        if (voiceController != null) voiceController.onPause();
+        updateCompassRegistration();
+        web.onPause();
+        super.onPause();
+    }
     @Override protected void onDestroy() {
+        if (micCoordinator != null) {
+            micCoordinator.shutdown();
+            micCoordinator = null;
+        }
+        if (audioRouter != null) {
+            audioRouter.shutdown();
+            audioRouter = null;
+        }
         if (voiceController != null) {
             voiceController.shutdown();
             voiceController = null;

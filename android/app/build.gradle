@@ -21,15 +21,15 @@ android {
         applicationId 'com.andysdevstudio.routeweather'
         minSdk 26
         targetSdk 36
-        versionCode 41
-        versionName '0.41'
+        versionCode 43
+        versionName '0.43-preview'
         buildConfigField 'String', 'SERVICE_ORIGIN', '"' + serviceOrigin + '"'
     }
 
     buildTypes {
         debug {
             applicationIdSuffix '.debug'
-            resValue 'string', 'app_name', 'Route Weather (Test)'
+            resValue 'string', 'app_name', 'Route Atlas Preview'
         }
         release {
             resValue 'string', 'app_name', 'Route Weather'

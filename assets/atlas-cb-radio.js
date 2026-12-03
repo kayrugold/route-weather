@@ -4,21 +4,24 @@
   const DEFAULT_SERVER = 'https://atlas-radio.andy-596.workers.dev';
   const STORAGE_KEY = 'route-weather-atlas-cb-v1';
   const MAX_TX_MS = 30_000;
-  const VAD_SILENCE_MS = 2_400;
-  const VAD_MIN_SPEECH_MS = 700;
-  const VAD_THRESHOLD = 0.018;
+  const DEFAULT_VAD_SILENCE_MS = 1_500;
+  const VAD_INITIAL_WAIT_MS = 4_500;
+  const VAD_MIN_SPEECH_MS = 450;
+  const VAD_THRESHOLD_MAP = { low: 0.032, medium: 0.018, high: 0.011 };
   const REPLAY_LIMIT = 3;
   const PRIORITY_FLASH_MS = 15_000;
   const ULAW_RATE = 12000;
-  const TX_FRAME_SAMPLES = 1920; // 160ms @ 12kHz (~1.9 KB/frame -> ~12 KB/sec)
+  const TX_FRAME_SAMPLES = 960; // 80ms @ 12kHz (~0.96 KB/frame -> ~12 KB/sec, lower jitter & faster recovery)
+  const WS_BACKPRESSURE_LIMIT = 24_576; // Drop stale TX frames if socket buffers > ~2s of audio
+  const VOX_PREROLL_SAMPLES = 3840; // 320ms @ 12kHz circular pre-roll buffer so first syllable is never clipped
 
-  // Fast G.711 µ-law codec (zero deps, works identically on Android WebView, Chrome, Safari)
+  // Fast ITU-T G.711 µ-law codec (zero deps, works identically on Android WebView, Chrome, Safari)
   function encodeUlawSample(sample) {
-    let s = Math.max(-1, Math.min(1, sample)) * 32767;
+    let s = Math.max(-1, Math.min(1, Number.isFinite(sample) ? sample : 0)) * 32767;
     const sign = s < 0 ? 0x80 : 0x00;
     if (s < 0) s = -s;
     if (s > 32635) s = 32635;
-    s += 0x84;
+    s = (s + 0x84) | 0;
     let exp = 7;
     for (let mask = 0x4000; exp > 0 && !(s & mask); exp--, mask >>= 1) {}
     const mantissa = (s >> (exp + 3)) & 0x0f;
@@ -34,6 +37,261 @@
     let t = ((mantissa << 3) + 0x84) << exp;
     t -= 0x84;
     ULAW_DECODE_TABLE[i] = (sign ? -t : t) / 32768;
+  }
+
+  function decodeUlawSample(byte) {
+    return ULAW_DECODE_TABLE[byte & 0xff];
+  }
+
+  function decodeUlawBuffer(bytes) {
+    const out = new Float32Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) out[i] = ULAW_DECODE_TABLE[bytes[i]];
+    return out;
+  }
+
+  /**
+   * Anti-aliased voice pre-conditioner + resampler -> 8-bit µ-law.
+   * Applies:
+   *  1. 1st-order 90 Hz high-pass filter (removes DC offset and truck cab diesel rumble)
+   *  2. 2nd-order Butterworth low-pass anti-aliasing filter at 0.42 * outputRate
+   *  3. Soft peak limiter above 0.85 (prevents harsh digital clipping)
+   *  4. Linear interpolation decimation to outputRate
+   */
+  function createTxResampler(inputRate, outputRate = ULAW_RATE) {
+    const inRate = Math.max(8000, Number(inputRate) || 48000);
+    const outRate = Math.max(8000, Number(outputRate) || ULAW_RATE);
+    const ratio = inRate / outRate;
+
+    // 1st-order high-pass @ 90 Hz
+    const hpRc = 1 / (2 * Math.PI * 90);
+    const hpDt = 1 / inRate;
+    const hpAlpha = hpRc / (hpRc + hpDt);
+    let hpPrevIn = 0;
+    let hpPrevOut = 0;
+
+    // 2nd-order Butterworth low-pass @ min(0.42 * outRate, 0.45 * inRate)
+    const lpCutoff = Math.min(outRate * 0.42, inRate * 0.45);
+    const omega = (2 * Math.PI * lpCutoff) / inRate;
+    const sinW = Math.sin(omega);
+    const cosW = Math.cos(omega);
+    const alpha = sinW / (2 * Math.SQRT1_2);
+    const a0 = 1 + alpha;
+    const b0 = ((1 - cosW) / 2) / a0;
+    const b1 = (1 - cosW) / a0;
+    const b2 = b0;
+    const a1 = (-2 * cosW) / a0;
+    const a2 = (1 - alpha) / a0;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+
+    let cursor = 0;
+    let prevFiltered = 0;
+
+    function softLimit(v) {
+      const av = Math.abs(v);
+      if (av <= 0.85) return v;
+      const excess = (av - 0.85) / 0.15;
+      const limited = 0.85 + 0.145 * Math.tanh(excess);
+      return v < 0 ? -limited : limited;
+    }
+
+    return {
+      inputRate: inRate,
+      outputRate: outRate,
+      process(inputFloat32, onByte) {
+        const len = inputFloat32.length;
+        let sumSq = 0;
+        let peak = 0;
+        let clipped = 0;
+        const filtered = new Float32Array(len);
+
+        for (let i = 0; i < len; i++) {
+          const raw = inputFloat32[i];
+          const absRaw = Math.abs(raw);
+          if (absRaw > peak) peak = absRaw;
+          if (absRaw >= 0.98) clipped++;
+
+          // High-pass
+          const hp = hpAlpha * (hpPrevOut + raw - hpPrevIn);
+          hpPrevIn = raw;
+          hpPrevOut = hp;
+
+          // Anti-aliasing low-pass (only needed when downsampling, harmless at 1:1)
+          let y = hp;
+          if (ratio > 1.05) {
+            y = b0 * hp + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1; x1 = hp;
+            y2 = y1; y1 = y;
+          }
+
+          const limited = softLimit(y);
+          filtered[i] = limited;
+          sumSq += limited * limited;
+        }
+
+        let outCount = 0;
+        while (cursor < len) {
+          const i0 = Math.floor(cursor);
+          const frac = cursor - i0;
+          const s0 = i0 < 0 ? prevFiltered : filtered[i0];
+          const s1 = i0 + 1 < len ? filtered[i0 + 1] : filtered[len - 1];
+          const sample = s0 + (s1 - s0) * frac;
+          onByte(encodeUlawSample(sample));
+          outCount++;
+          cursor += ratio;
+        }
+        cursor -= len;
+        if (len > 0) prevFiltered = filtered[len - 1];
+
+        return {
+          rms: len > 0 ? Math.sqrt(sumSq / len) : 0,
+          peak,
+          clipped,
+          outCount,
+        };
+      },
+      reset() {
+        hpPrevIn = 0; hpPrevOut = 0;
+        x1 = 0; x2 = 0; y1 = 0; y2 = 0;
+        cursor = 0; prevFiltered = 0;
+      },
+    };
+  }
+
+  /** Fast 32-bit FNV-1a fingerprint for duplicate binary frame suppression. */
+  function frameFingerprint(bytes) {
+    let h = 0x811c9dc5;
+    const step = bytes.length > 128 ? Math.floor(bytes.length / 64) : 1;
+    for (let i = 0; i < bytes.length; i += step) {
+      h ^= bytes[i];
+      h = Math.imul(h, 0x01000193);
+    }
+    h ^= bytes.length;
+    return h >>> 0;
+  }
+
+  /**
+   * Per-talker non-overlapping jitter-buffered playback scheduler.
+   * Guarantees:
+   *  - Every scheduled AudioBufferSourceNode is tracked in activeNodes.
+   *  - Any scheduler reset or stop() cancels & disconnects all queued nodes first (NEVER overlaps!).
+   *  - Adaptive jitter cushion (80ms..220ms) absorbs cellular LTE/5G jitter smoothly.
+   *  - Duplicate back-to-back frames within 40ms are suppressed.
+   */
+  function createRxScheduler(opts = {}) {
+    const baseCushionSec = opts.baseCushionSec ?? 0.090;
+    const minCushionSec = opts.minCushionSec ?? 0.080;
+    const maxCushionSec = opts.maxCushionSec ?? 0.220;
+    const maxLeadSec = opts.maxLeadSec ?? 0.650;
+
+    const activeNodes = new Set();
+    let nextTime = 0;
+    let adaptiveCushion = baseCushionSec;
+    let lastArrivalMs = 0;
+    let lastFrameDurationMs = 80;
+    let jitterMs = 0;
+    let lastFp = 0;
+    let lastFpMs = 0;
+
+    const stats = {
+      framesPlayed: 0,
+      underruns: 0,
+      resets: 0,
+      duplicateFrames: 0,
+      jitterMs: 0,
+    };
+
+    function cancelAllNodes() {
+      for (const node of activeNodes) {
+        try { node.onended = null; } catch {}
+        try { node.stop(); } catch {}
+        try { node.disconnect(); } catch {}
+      }
+      activeNodes.clear();
+    }
+
+    function schedule(ctx, destination, floatData, sampleRate, nowMs = Date.now(), rawPayload = null) {
+      if (!ctx || !destination || !floatData?.length) return { scheduled: false, reason: 'invalid' };
+
+      // Duplicate frame guard (same payload fingerprint within 40ms)
+      if (rawPayload && rawPayload.length > 0) {
+        const fp = frameFingerprint(rawPayload);
+        if (fp === lastFp && (nowMs - lastFpMs) < 40) {
+          stats.duplicateFrames++;
+          return { scheduled: false, reason: 'duplicate' };
+        }
+        lastFp = fp;
+        lastFpMs = nowMs;
+      }
+
+      const durationSec = floatData.length / sampleRate;
+      const durationMs = durationSec * 1000;
+
+      // RFC 3550 EWMA inter-arrival jitter estimate
+      if (lastArrivalMs > 0) {
+        const deltaMs = Math.abs((nowMs - lastArrivalMs) - lastFrameDurationMs);
+        jitterMs = jitterMs + (deltaMs - jitterMs) / 8;
+        stats.jitterMs = Math.round(jitterMs);
+        adaptiveCushion = Math.max(
+          minCushionSec,
+          Math.min(maxCushionSec, baseCushionSec + (jitterMs * 1.5) / 1000)
+        );
+      }
+      lastArrivalMs = nowMs;
+      lastFrameDurationMs = durationMs;
+
+      const now = ctx.currentTime;
+      let event = 'normal';
+
+      if (nextTime === 0) {
+        nextTime = now + adaptiveCushion;
+        event = 'initial';
+      } else if (nextTime < now + 0.012) {
+        // Buffer underrun: previous audio already finished (or nearly finished), start fresh without overlap
+        stats.underruns++;
+        nextTime = Math.max(now + adaptiveCushion, nextTime);
+        event = 'underrun';
+      } else if (nextTime > now + maxLeadSec) {
+        // Excessive latency buildup (e.g. cellular burst): cancel stale queued audio BEFORE resetting!
+        stats.resets++;
+        cancelAllNodes();
+        nextTime = now + adaptiveCushion;
+        event = 'reset';
+      }
+
+      const audioBuf = ctx.createBuffer(1, floatData.length, sampleRate);
+      audioBuf.copyToChannel(floatData, 0);
+      const src = ctx.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(destination);
+
+      activeNodes.add(src);
+      src.onended = () => {
+        activeNodes.delete(src);
+        try { src.disconnect(); } catch {}
+      };
+
+      const startAt = nextTime;
+      src.start(startAt);
+      nextTime = startAt + audioBuf.duration;
+      stats.framesPlayed++;
+      return { scheduled: true, startAt, duration: audioBuf.duration, event, activeCount: activeNodes.size };
+    }
+
+    function stop() {
+      cancelAllNodes();
+      nextTime = 0;
+      lastArrivalMs = 0;
+      lastFp = 0;
+      lastFpMs = 0;
+    }
+
+    return {
+      schedule,
+      stop,
+      getActiveCount: () => activeNodes.size,
+      getNextTime: () => nextTime,
+      getStats: () => ({ ...stats }),
+    };
   }
 
   function randomId(prefix) {
@@ -102,11 +360,22 @@
       famGroup: null,
       cmpGroup: null,
       serverUrl: '',
+      // v0.43 CB reliability & hands-free settings
+      vadSilenceMs: DEFAULT_VAD_SILENCE_MS,
+      txMode: 'ptt', // 'ptt' (default) | 'vox'
+      voxSensitivity: 'medium', // 'low' | 'medium' | 'high'
+      audioRoute: 'auto', // 'auto' | 'speaker' | 'bluetooth_sco' | 'media'
+      hwPttMode: 'off', // 'off' (default) | 'media_toggle' | 'headset_hook' | 'custom'
+      hwPttKeyCode: 0,
+      hwPttHold: false,
     };
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
       const merged = { ...defaults, ...saved };
       if (!saved.bgCallModeUserSet) merged.bgCallMode = 'alert';
+      merged.vadSilenceMs = Math.max(1000, Math.min(3000, Number(merged.vadSilenceMs) || DEFAULT_VAD_SILENCE_MS));
+      if (merged.txMode !== 'vox') merged.txMode = 'ptt';
+      if (!VAD_THRESHOLD_MAP[merged.voxSensitivity]) merged.voxSensitivity = 'medium';
       return merged;
     } catch {
       return defaults;
@@ -134,6 +403,13 @@
         famGroup: state.famGroup,
         cmpGroup: state.cmpGroup,
         serverUrl: state.serverUrl,
+        vadSilenceMs: state.vadSilenceMs,
+        txMode: state.txMode,
+        voxSensitivity: state.voxSensitivity,
+        audioRoute: state.audioRoute,
+        hwPttMode: state.hwPttMode,
+        hwPttKeyCode: state.hwPttKeyCode,
+        hwPttHold: Boolean(state.hwPttHold),
       }));
     } catch {}
   }
@@ -158,7 +434,9 @@
 
     // TX state
     let txActive = false;
+    let txStarting = false;
     let txLatched = false;
+    let txHasSpoken = false;
     let txStartedAt = 0;
     let txTimer = null;
     let txTickTimer = null;
@@ -166,22 +444,59 @@
     let txSourceNode = null;
     let txProcNode = null;
     let txSilentGain = null;
+    let txFlushFn = null;
     let txLastVoiceAt = 0;
+    let txNoiseFloor = 0.004;
     let txTargetHandle = '';
     let pttDownAt = 0;
     let pttPointerId = null;
 
+    // VOX continuous hands-free state (never armed on startup)
+    let voxArmed = false;
+    let voxArming = false;
+    let voxStream = null;
+    let voxSourceNode = null;
+    let voxProcNode = null;
+    let voxSilentGain = null;
+    let voxResampler = null;
+    let voxPreroll = null;
+    let voxPrerollHead = 0;
+    let voxPrerollCount = 0;
+    let voxNoiseFloor = 0.005;
+    let micMuted = false;
+
     // Live RX state
-    let rxTalkers = new Map(); // `${slot}:${slotId}` -> { meta, nextTime, chunks[], gainNode, lastFrameAt }
+    let rxTalkers = new Map(); // `${slot}:${slotId}` -> { meta, scheduler, gainNode, chunks[], sampleRate, lastFrameAt, livePlayback }
     let rxMasterGain = null;
-    let rxClashCount = 0;
-    let rxClashNodes = null; // { noise, osc, gain }
+    let rxLimiter = null;
     let activeRxMeta = null;
     let rxIdleTimer = null;
     let replaySource = null;
     let replayRing = []; // [{ samples: Uint8Array, sampleRate, handle, channelLabel, distanceText, groupType, ts }]
     let bgQueue = []; // Buffered background FAM/CMP calls waiting for channel clear or LED tap
     let ttsYieldingPriority = 0; // 1 = WX, 2 = NAV, 0 = none
+
+    // Diagnostics & self-test telemetry
+    const diag = {
+      wsRttMs: null,
+      rxUnderruns: 0,
+      rxResets: 0,
+      rxDuplicates: 0,
+      rxJitterMs: 0,
+      txDroppedFrames: 0,
+      txPeak: 0,
+      txRms: 0,
+      txClipped: false,
+      sampleRate: 0,
+      micState: 'idle',
+      audioDevices: null,
+      lastTestSummary: '',
+      testRunning: false,
+      hwLearning: false,
+    };
+    let pingInterval = null;
+    let pendingMicAcquire = null;
+    let micAcquireSeq = 0;
 
     // Priority LED state
     let ledPulse = { fam: 0, cmp: 0 };
@@ -272,6 +587,14 @@
           gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
           osc.connect(gain); gain.connect(ctx.destination);
           osc.start(now); osc.stop(now + 0.15);
+        } else if (kind === 'tx_fail') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(420, now);
+          osc.frequency.setValueAtTime(280, now + 0.08);
+          gain.gain.setValueAtTime(0.09, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+          osc.connect(gain); gain.connect(ctx.destination);
+          osc.start(now); osc.stop(now + 0.19);
         }
       } catch {}
     }
@@ -281,12 +604,12 @@
       const ctx = ensureAudioCtx();
       if (!ctx) return;
       try {
-        const len = Math.floor(ctx.sampleRate * 0.085);
+        const len = Math.floor(ctx.sampleRate * 0.065);
         const buf = ctx.createBuffer(1, len, ctx.sampleRate);
         const data = buf.getChannelData(0);
         for (let i = 0; i < len; i++) {
           const env = 1 - i / len;
-          data[i] = (Math.random() * 2 - 1) * 0.22 * env;
+          data[i] = (Math.random() * 2 - 1) * 0.14 * env;
         }
         const src = ctx.createBufferSource();
         src.buffer = buf;
@@ -295,54 +618,9 @@
         bp.frequency.value = 1800;
         bp.Q.value = 1.2;
         const gain = ctx.createGain();
-        gain.gain.value = 0.28;
+        gain.gain.value = 0.22;
         src.connect(bp); bp.connect(gain); gain.connect(ctx.destination);
         src.start();
-      } catch {}
-    }
-
-    function setClashNoise(active) {
-      if (!active || state.muted || ttsYieldingPriority === 1) {
-        if (rxClashNodes) {
-          try { rxClashNodes.noise.stop(); } catch {}
-          try { rxClashNodes.osc.stop(); } catch {}
-          try { rxClashNodes.gain.disconnect(); } catch {}
-          rxClashNodes = null;
-        }
-        return;
-      }
-      if (rxClashNodes) return;
-      const ctx = ensureAudioCtx();
-      if (!ctx) return;
-      try {
-        // Synthetic CB "walking on each other" heterodyne squeal + squelch hash
-        const len = ctx.sampleRate;
-        const nBuf = ctx.createBuffer(1, len, ctx.sampleRate);
-        const nd = nBuf.getChannelData(0);
-        for (let i = 0; i < len; i++) nd[i] = (Math.random() * 2 - 1) * 0.35;
-        const noise = ctx.createBufferSource();
-        noise.buffer = nBuf;
-        noise.loop = true;
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.value = 1650;
-        bp.Q.value = 2.0;
-
-        const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.value = 1140;
-        const oscGain = ctx.createGain();
-        oscGain.gain.value = 0.032;
-
-        const gain = ctx.createGain();
-        gain.gain.value = 0.22;
-
-        noise.connect(bp); bp.connect(gain);
-        osc.connect(oscGain); oscGain.connect(gain);
-        gain.connect(ctx.destination);
-        noise.start();
-        osc.start();
-        rxClashNodes = { noise, osc, gain };
       } catch {}
     }
 
@@ -352,7 +630,18 @@
       if (!rxMasterGain) {
         rxMasterGain = ctx.createGain();
         rxMasterGain.gain.value = ttsYieldingPriority === 2 ? 0.22 : 1.0;
-        rxMasterGain.connect(ctx.destination);
+        if (typeof ctx.createDynamicsCompressor === 'function') {
+          rxLimiter = ctx.createDynamicsCompressor();
+          rxLimiter.threshold.value = -12;
+          rxLimiter.knee.value = 12;
+          rxLimiter.ratio.value = 6;
+          rxLimiter.attack.value = 0.005;
+          rxLimiter.release.value = 0.15;
+          rxMasterGain.connect(rxLimiter);
+          rxLimiter.connect(ctx.destination);
+        } else {
+          rxMasterGain.connect(ctx.destination);
+        }
       }
       return rxMasterGain;
     }
@@ -415,9 +704,10 @@
         meterBtn.classList.toggle('tx-live', txActive);
       }
       if (speakerEl) {
+        const liveTalkers = [...rxTalkers.values()].filter(r => r.livePlayback);
         if (txActive) {
           const secs = Math.max(0, Math.floor((Date.now() - txStartedAt) / 1000));
-          const modeTxt = rxClashCount >= 2 ? `WALKING ON (${rxClashCount})` : (txLatched ? 'LIVE TX' : 'ON AIR');
+          const modeTxt = voxArmed ? 'VOX TX' : (txLatched ? 'LIVE TX' : 'ON AIR');
           speakerEl.textContent = txTargetHandle
             ? `${modeTxt} → ${txTargetHandle} · ${secs}s`
             : `${modeTxt} · ${String(secs).padStart(2, '0')}s`;
@@ -425,14 +715,17 @@
           speakerEl.textContent = 'WX Radio: Tuning NWS…';
         } else if (wxPlaying) {
           speakerEl.textContent = `WX Radio · ${wxStationLabel || 'NOAA Live'}`;
-        } else if (rxClashCount >= 2 && activeRxMeta) {
-          speakerEl.textContent = `WALKING ON · ${rxClashCount} TX`;
+        } else if (liveTalkers.length > 1) {
+          const first = liveTalkers[0].meta;
+          speakerEl.textContent = `${first.handle} + ${liveTalkers.length - 1} talking`;
         } else if (activeRxMeta) {
           const dist = activeRxMeta.distanceText ? ` · ${activeRxMeta.distanceText}` : '';
           const tag = activeRxMeta.groupType === 'FAM' || activeRxMeta.groupType === 'CMP'
             ? `[${activeRxMeta.groupType}] `
             : '';
           speakerEl.textContent = `${tag}${activeRxMeta.handle}${dist}`;
+        } else if (voxArmed) {
+          speakerEl.textContent = micMuted ? 'VOX Muted' : 'VOX Armed · Speak to TX';
         } else if (state.muted) {
           speakerEl.textContent = 'CB Muted · Tap CH to unmute';
         } else if (replayRing.length) {
@@ -502,8 +795,9 @@
       const pttBtn = $id('cbPttBtn');
       if (pttBtn) {
         pttBtn.classList.toggle('tx-active', txActive);
-        pttBtn.setAttribute('aria-pressed', String(txActive));
-        pttBtn.textContent = txActive ? 'STOP' : 'PTT';
+        pttBtn.classList.toggle('vox-armed', voxArmed && !txActive);
+        pttBtn.setAttribute('aria-pressed', String(txActive || voxArmed));
+        pttBtn.textContent = txActive ? 'STOP' : (voxArmed ? 'VOX' : 'PTT');
       }
     }
 
@@ -686,14 +980,14 @@
           clearRemovedGroup(kickedSlot, `You were removed from ${msg.groupType || kickedSlot.toUpperCase()}`);
           break;
         }
-        case 'rx_clash': {
-          const count = Number(msg.count || 0);
-          const isCurrent = slot === currentSlot();
-          if (isCurrent) {
-            rxClashCount = count;
-            setClashNoise(count >= 2 && !txActive);
-            syncStripUi();
+        case 'pong': {
+          if (Number.isFinite(msg.clientTs)) {
+            diag.wsRttMs = Math.max(1, Math.round(Date.now() - Number(msg.clientTs)));
           }
+          break;
+        }
+        case 'rx_clash': {
+          // v0.43: artificial clash interference removed; multiple drivers play cleanly & concurrently.
           break;
         }
         case 'rx_start': {
@@ -701,6 +995,8 @@
             ? `${msg.distanceMi < 1 ? '<1' : Math.round(msg.distanceMi)} mi${msg.direction ? ' ' + msg.direction : ''}`
             : '';
           const key = `${slot}:${msg.slotId || 1}`;
+          const prevRec = rxTalkers.get(key);
+          if (prevRec?.scheduler) prevRec.scheduler.stop();
           const meta = {
             handle: msg.handle || 'Driver',
             targetHandle: msg.targetHandle || '',
@@ -742,7 +1038,7 @@
 
           rxTalkers.set(key, {
             meta,
-            nextTime: 0,
+            scheduler: createRxScheduler(),
             chunks: [],
             sampleRate: ULAW_RATE,
             lastFrameAt: Date.now(),
@@ -776,8 +1072,6 @@
           }
           const anyLiveTalker = [...rxTalkers.values()].find(r => r.livePlayback);
           if (!anyLiveTalker) {
-            rxClashCount = 0;
-            setClashNoise(false);
             clearTimeout(rxIdleTimer);
             rxIdleTimer = setTimeout(() => {
               const stillLive = [...rxTalkers.values()].find(r => r.livePlayback);
@@ -896,7 +1190,7 @@
         };
         rec = {
           meta,
-          nextTime: 0,
+          scheduler: createRxScheduler(),
           chunks: [],
           sampleRate,
           lastFrameAt: Date.now(),
@@ -918,6 +1212,7 @@
       const ctx = ensureAudioCtx();
       const master = ensureRxMasterGain();
       if (!ctx || !master) return;
+      diag.sampleRate = ctx.sampleRate || 0;
 
       const floatData = new Float32Array(payload.length);
       let sumSq = 0;
@@ -929,30 +1224,24 @@
       const rms = Math.sqrt(sumSq / payload.length);
       if (!txActive) setNeedleAngle(Math.min(1, rms * 4.0));
 
-      const audioBuf = ctx.createBuffer(1, floatData.length, sampleRate);
-      audioBuf.copyToChannel(floatData, 0);
-      const src = ctx.createBufferSource();
-      src.buffer = audioBuf;
-      src.connect(master);
-
-      const now = ctx.currentTime;
-      if (rec.nextTime < now + 0.02 || rec.nextTime > now + 0.8) {
-        rec.nextTime = now + 0.045; // 45ms jitter cushion for smooth live speech
-      }
-      src.start(rec.nextTime);
-      rec.nextTime += audioBuf.duration;
+      const res = rec.scheduler.schedule(ctx, master, floatData, sampleRate, Date.now(), payload);
+      const st = rec.scheduler.getStats();
+      diag.rxJitterMs = st.jitterMs;
+      if (res.event === 'underrun') diag.rxUnderruns++;
+      if (res.event === 'reset') diag.rxResets++;
+      if (res.reason === 'duplicate') diag.rxDuplicates++;
       syncStripUi();
     }
 
     function stopRxPlayback(preserveBackgroundBuffers = false) {
       clearTimeout(rxIdleTimer);
-      setClashNoise(false);
       if (replaySource) {
         try { replaySource.stop(); } catch {}
         replaySource = null;
       }
       if (preserveBackgroundBuffers) {
         for (const [k, rec] of rxTalkers.entries()) {
+          if (rec.scheduler) rec.scheduler.stop();
           if (rec.meta.slot === 'fam' || rec.meta.slot === 'cmp') {
             rec.livePlayback = false;
           } else {
@@ -960,9 +1249,11 @@
           }
         }
       } else {
+        for (const rec of rxTalkers.values()) {
+          if (rec.scheduler) rec.scheduler.stop();
+        }
         rxTalkers.clear();
       }
-      rxClashCount = 0;
       activeRxMeta = null;
       setNeedleAngle(0);
       if (!txActive) notifyAndroidAudio('idle', 5);
@@ -980,13 +1271,93 @@
     }
 
     // -------------------------------------------------------------------------
-    // Half-Duplex TX (PTT Hold + Quick-Tap Latch + Voice Command + VAD)
+    // Native Android Verified Mic Acquisition & Routing Helpers
     // -------------------------------------------------------------------------
-    async function startTransmit({ latched = false, targetHandle = '' } = {}) {
+    function acquireAndroidMicForTx(priority) {
+      if (!window.isRouteWeatherAndroid) return Promise.resolve({ ok: true });
+      if (window.AndroidRoute?.cbAcquireMic) {
+        return new Promise(resolve => {
+          const reqId = ++micAcquireSeq;
+          const timer = setTimeout(() => {
+            if (pendingMicAcquire?.reqId === reqId) {
+              pendingMicAcquire = null;
+              resolve({ ok: true, timedOut: true });
+            }
+          }, 800);
+          pendingMicAcquire = {
+            reqId,
+            resolve: info => {
+              clearTimeout(timer);
+              resolve(info || { ok: true });
+            },
+          };
+          try {
+            window.AndroidRoute.cbAcquireMic(reqId, priority);
+          } catch {
+            clearTimeout(timer);
+            pendingMicAcquire = null;
+            resolve({ ok: true });
+          }
+        });
+      }
+      notifyAndroidAudio('tx', priority);
+      return new Promise(r => setTimeout(() => r({ ok: true }), 140));
+    }
+
+    function refreshAndroidAudioDiag() {
+      if (window.isRouteWeatherAndroid && window.AndroidRoute?.cbGetAudioDiagnostics) {
+        try {
+          const parsed = JSON.parse(window.AndroidRoute.cbGetAudioDiagnostics());
+          diag.audioDevices = parsed;
+          if (parsed?.micState) diag.micState = parsed.micState;
+        } catch {}
+      }
+      return diag.audioDevices;
+    }
+
+    function applyAndroidAudioRoute(route) {
+      state.audioRoute = route || 'auto';
+      saveState(state);
+      if (window.isRouteWeatherAndroid && window.AndroidRoute?.cbSetAudioRoute) {
+        try { window.AndroidRoute.cbSetAudioRoute(state.audioRoute); } catch {}
+      }
+      refreshAndroidAudioDiag();
+    }
+
+    function syncAndroidHwPtt() {
+      if (window.isRouteWeatherAndroid && window.AndroidRoute?.cbSetHardwarePttConfig) {
+        try {
+          window.AndroidRoute.cbSetHardwarePttConfig(
+            state.hwPttMode || 'off',
+            Number(state.hwPttKeyCode) || 0,
+            Boolean(state.hwPttHold)
+          );
+        } catch {}
+      }
+    }
+
+    function baseVadThreshold() {
+      return VAD_THRESHOLD_MAP[state.voxSensitivity] || VAD_THRESHOLD_MAP.medium;
+    }
+
+    function effectiveVadSilenceMs() {
+      return Math.max(1000, Math.min(3000, Number(state.vadSilenceMs) || DEFAULT_VAD_SILENCE_MS));
+    }
+
+    // -------------------------------------------------------------------------
+    // Half-Duplex TX (PTT Hold + Quick-Tap Latch + Voice Command + Adaptive VAD)
+    // -------------------------------------------------------------------------
+    async function startTransmit({ latched = false, targetHandle = '', fromVox = false } = {}) {
       if (!state.enabled) setEnabled(true);
-      if (txActive) return true;
+      if (txActive || txStarting) return true;
+      if (micMuted) {
+        toast('Microphone is muted — say "Router, unmute microphone"', true);
+        playRadioTone('tx_fail');
+        return false;
+      }
       if (ttsYieldingPriority === 1) {
         toast('Weather alert active — wait before transmitting', true);
+        playRadioTone('busy');
         return false;
       }
       const slot = currentSlot();
@@ -1003,168 +1374,227 @@
       const ws = sockets[slot];
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         connectSlot(slot);
+        playRadioTone('tx_fail');
         toast('Connecting to CB channel… try again in a second', true);
         return false;
       }
 
-      // Suspend Sherpa wake-word engine + duck YouTube before grabbing mic (preserve any background FAM/CMP buffers!)
-      stopRxPlayback(true);
-      if (window.isRouteWeatherAndroid && window.AndroidRoute?.cbHasMicPermission && !window.AndroidRoute.cbHasMicPermission()) {
-        window.atlasCbMicPermission = granted => {
-          window.atlasCbMicPermission = null;
-          if (granted) toast('Microphone enabled — tap PTT again to transmit');
-          else toast('Microphone permission denied in Android', true);
-        };
-        window.AndroidRoute.cbEnsureMicPermission?.();
-        toast('Allow Microphone permission to transmit');
-        return false;
-      }
-      notifyAndroidAudio('tx', currentPriority());
-      if (window.isRouteWeatherAndroid) {
-        // Give native SherpaWakeWordEngine AudioRecord a brief moment to release the mic cleanly
-        await new Promise(r => setTimeout(r, 140));
-      }
-
-      if (!navigator.mediaDevices?.getUserMedia) {
-        notifyAndroidAudio('idle', 5);
-        toast('Microphone unavailable in this browser', true);
-        return false;
-      }
-
-      let stream;
+      txStarting = true;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-      } catch (err) {
-        notifyAndroidAudio('idle', 5);
-        const name = err?.name || '';
-        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          if (window.isRouteWeatherAndroid && window.AndroidRoute?.cbEnsureMicPermission) {
-            window.AndroidRoute.cbEnsureMicPermission();
-          }
-          toast('Microphone permission needed to transmit', true);
+        // Suspend Sherpa wake-word engine + duck YouTube before grabbing mic (preserve any background FAM/CMP buffers!)
+        stopRxPlayback(true);
+        if (window.isRouteWeatherAndroid && window.AndroidRoute?.cbHasMicPermission && !window.AndroidRoute.cbHasMicPermission()) {
+          window.atlasCbMicPermission = granted => {
+            window.atlasCbMicPermission = null;
+            if (granted) toast('Microphone enabled — tap PTT again to transmit');
+            else toast('Microphone permission denied in Android', true);
+          };
+          window.AndroidRoute.cbEnsureMicPermission?.();
+          toast('Allow Microphone permission to transmit');
+          return false;
+        }
+
+        const acq = await acquireAndroidMicForTx(currentPriority());
+        if (acq && acq.ok === false) {
+          playRadioTone('tx_fail');
+          toast(acq.reason || 'Microphone busy in another app', true);
+          return false;
+        }
+
+        // Verify WS is still open after async mic handoff
+        if (sockets[slot] !== ws || ws.readyState !== WebSocket.OPEN) {
+          notifyAndroidAudio('idle', 5);
+          playRadioTone('tx_fail');
+          toast('CB connection interrupted — try again', true);
+          return false;
+        }
+
+        if (!navigator.mediaDevices?.getUserMedia) {
+          notifyAndroidAudio('idle', 5);
+          playRadioTone('tx_fail');
+          toast('Microphone unavailable in this browser', true);
+          return false;
+        }
+
+        let stream;
+        if (fromVox && voxStream && voxStream.active) {
+          stream = voxStream;
         } else {
-          toast(`Mic unavailable (${name || 'busy'}) — try again`, true);
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+                channelCount: 1,
+              },
+            });
+          } catch (err) {
+            notifyAndroidAudio('idle', 5);
+            playRadioTone('tx_fail');
+            const name = err?.name || '';
+            if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+              if (window.isRouteWeatherAndroid && window.AndroidRoute?.cbEnsureMicPermission) {
+                window.AndroidRoute.cbEnsureMicPermission();
+              }
+              toast('Microphone permission needed to transmit', true);
+            } else {
+              toast(`Mic unavailable (${name || 'busy'}) — try again`, true);
+            }
+            return false;
+          }
         }
-        return false;
+
+        const ctx = ensureAudioCtx();
+        if (!ctx) {
+          if (stream !== voxStream) stream.getTracks().forEach(t => t.stop());
+          notifyAndroidAudio('idle', 5);
+          playRadioTone('tx_fail');
+          toast('Web Audio unavailable on this device', true);
+          return false;
+        }
+        diag.sampleRate = ctx.sampleRate || 0;
+        refreshAndroidAudioDiag();
+
+        txStream = stream;
+        txActive = true;
+        txLatched = Boolean(latched || fromVox);
+        txHasSpoken = Boolean(fromVox);
+        txTargetHandle = targetHandle || '';
+        txStartedAt = Date.now();
+        txLastVoiceAt = Date.now();
+        txNoiseFloor = fromVox ? voxNoiseFloor : 0.004;
+        diag.txClipped = false;
+
+        playRadioTone('tx_start');
+        try {
+          ws.send(JSON.stringify({
+            type: 'tx_start',
+            codec: 'ulaw-12k',
+            targetHandle: txTargetHandle,
+          }));
+        } catch {}
+
+        // Live anti-aliased 12 kHz µ-law streaming capture (80 ms frames) + adaptive VAD
+        const srcNode = ctx.createMediaStreamSource(stream);
+        const procNode = ctx.createScriptProcessor(2048, 1, 1);
+        const silentGain = ctx.createGain();
+        silentGain.gain.value = 0; // Prevents mic loopback echo on local speaker
+        txSourceNode = srcNode;
+        txProcNode = procNode;
+        txSilentGain = silentGain;
+
+        const resampler = createTxResampler(ctx.sampleRate, ULAW_RATE);
+        const rateHundreds = Math.round(ULAW_RATE / 100);
+        const frameBuf = new Uint8Array(4 + TX_FRAME_SAMPLES);
+        frameBuf[0] = 0x01;
+        frameBuf[1] = 0x00;
+        frameBuf[2] = (rateHundreds >> 8) & 0xff;
+        frameBuf[3] = rateHundreds & 0xff;
+        let frameIdx = 4;
+
+        const flushFrame = () => {
+          if (frameIdx <= 4) return;
+          const activeWs = sockets[slot];
+          if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+            if (activeWs.bufferedAmount > WS_BACKPRESSURE_LIMIT) {
+              diag.txDroppedFrames++;
+            } else {
+              try { activeWs.send(frameBuf.slice(0, frameIdx).buffer); } catch {}
+            }
+          }
+          frameIdx = 4;
+        };
+        txFlushFn = flushFrame;
+
+        // If triggered from VOX, prepend the 320ms circular pre-roll buffer so first syllable is never clipped
+        if (fromVox && voxPreroll && voxPrerollCount > 0) {
+          const total = Math.min(voxPrerollCount, VOX_PREROLL_SAMPLES);
+          const startIdx = (voxPrerollHead - total + VOX_PREROLL_SAMPLES) % VOX_PREROLL_SAMPLES;
+          for (let i = 0; i < total; i++) {
+            frameBuf[frameIdx++] = voxPreroll[(startIdx + i) % VOX_PREROLL_SAMPLES];
+            if (frameIdx >= frameBuf.length) flushFrame();
+          }
+          voxPrerollCount = 0;
+        }
+
+        const baseThresh = baseVadThreshold();
+        const silenceMs = effectiveVadSilenceMs();
+
+        procNode.onaudioprocess = ev => {
+          if (!txActive) return;
+          const input = ev.inputBuffer.getChannelData(0);
+          const metrics = resampler.process(input, byte => {
+            frameBuf[frameIdx++] = byte;
+            if (frameIdx >= frameBuf.length) flushFrame();
+          });
+
+          diag.txRms = metrics.rms;
+          diag.txPeak = metrics.peak;
+          if (metrics.clipped > 2) diag.txClipped = true;
+          setNeedleAngle(Math.min(1, metrics.rms * 4.2));
+
+          const now = Date.now();
+          const adaptiveThresh = Math.max(baseThresh, Math.min(0.065, txNoiseFloor * 2.2));
+          if (metrics.rms >= adaptiveThresh) {
+            txHasSpoken = true;
+            txLastVoiceAt = now;
+          } else {
+            // Track steady cab background noise floor slowly without letting speech raise it
+            txNoiseFloor = txNoiseFloor * 0.96 + metrics.rms * 0.04;
+            if (txLatched) {
+              if (txHasSpoken && (now - txStartedAt) > VAD_MIN_SPEECH_MS && (now - txLastVoiceAt) > silenceMs) {
+                flushFrame();
+                stopTransmit(true);
+                return;
+              }
+              if (!txHasSpoken && (now - txStartedAt) > VAD_INITIAL_WAIT_MS) {
+                flushFrame();
+                stopTransmit(true);
+                return;
+              }
+            } else if ((now - txLastVoiceAt) > 6500) {
+              // Dead-key protection: auto-unkey if mic is completely silent for 6.5s
+              flushFrame();
+              toast('Auto-unkeyed after silence');
+              stopTransmit(true);
+              return;
+            }
+          }
+        };
+
+        srcNode.connect(procNode);
+        procNode.connect(silentGain);
+        silentGain.connect(ctx.destination);
+
+        clearTimeout(txTimer);
+        txTimer = setTimeout(() => {
+          if (txActive) {
+            toast('30s transmit limit reached — standby');
+            stopTransmit(true);
+          }
+        }, MAX_TX_MS);
+
+        clearInterval(txTickTimer);
+        txTickTimer = setInterval(syncStripUi, 500);
+        syncStripUi();
+        return true;
+      } finally {
+        txStarting = false;
       }
-
-      const ctx = ensureAudioCtx();
-      if (!ctx) {
-        stream.getTracks().forEach(t => t.stop());
-        notifyAndroidAudio('idle', 5);
-        toast('Web Audio unavailable on this device', true);
-        return false;
-      }
-
-      txStream = stream;
-      txActive = true;
-      txLatched = Boolean(latched);
-      txTargetHandle = targetHandle || '';
-      txStartedAt = Date.now();
-      txLastVoiceAt = Date.now();
-
-      playRadioTone('tx_start');
-      try {
-        ws.send(JSON.stringify({
-          type: 'tx_start',
-          codec: 'ulaw-12k',
-          targetHandle: txTargetHandle,
-        }));
-      } catch {}
-
-      // Live real-time 12 kHz µ-law streaming capture + VAD silence auto-release
-      const srcNode = ctx.createMediaStreamSource(stream);
-      const procNode = ctx.createScriptProcessor(2048, 1, 1);
-      const silentGain = ctx.createGain();
-      silentGain.gain.value = 0; // Prevents mic loopback echo on local speaker
-      txSourceNode = srcNode;
-      txProcNode = procNode;
-      txSilentGain = silentGain;
-
-      const ratio = ctx.sampleRate / ULAW_RATE;
-      const rateHundreds = Math.round(ULAW_RATE / 100);
-      let resampleCursor = 0;
-      let frameBuf = new Uint8Array(4 + TX_FRAME_SAMPLES);
-      frameBuf[0] = 0x01;
-      frameBuf[1] = 0x00;
-      frameBuf[2] = (rateHundreds >> 8) & 0xff;
-      frameBuf[3] = rateHundreds & 0xff;
-      let frameIdx = 4;
-
-      const flushFrame = () => {
-        if (frameIdx <= 4) return;
-        const activeWs = sockets[slot];
-        if (activeWs && activeWs.readyState === WebSocket.OPEN) {
-          try { activeWs.send(frameBuf.slice(0, frameIdx).buffer); } catch {}
-        }
-        frameIdx = 4;
-      };
-
-      procNode.onaudioprocess = ev => {
-        if (!txActive) return;
-        const input = ev.inputBuffer.getChannelData(0);
-        let sumSq = 0;
-        for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
-        const rms = Math.sqrt(sumSq / input.length);
-        setNeedleAngle(Math.min(1, rms * 4.2));
-
-        const now = Date.now();
-        if (rms >= VAD_THRESHOLD) {
-          txLastVoiceAt = now;
-        } else if (txLatched && (now - txStartedAt) > VAD_MIN_SPEECH_MS && (now - txLastVoiceAt) > VAD_SILENCE_MS) {
-          flushFrame();
-          stopTransmit(true);
-          return;
-        } else if (!txLatched && (now - txLastVoiceAt) > 6500) {
-          // Dead-key protection: auto-unkey if mic is completely silent for 6.5s
-          flushFrame();
-          toast('Auto-unkeyed after silence');
-          stopTransmit(true);
-          return;
-        }
-
-        // Linear downsample to 12 kHz and encode 8-bit µ-law
-        while (resampleCursor < input.length) {
-          const i0 = Math.floor(resampleCursor);
-          const i1 = Math.min(input.length - 1, i0 + 1);
-          const frac = resampleCursor - i0;
-          const sample = input[i0] + (input[i1] - input[i0]) * frac;
-          frameBuf[frameIdx++] = encodeUlawSample(sample);
-          if (frameIdx >= frameBuf.length) flushFrame();
-          resampleCursor += ratio;
-        }
-        resampleCursor -= input.length;
-      };
-
-      srcNode.connect(procNode);
-      procNode.connect(silentGain);
-      silentGain.connect(ctx.destination);
-
-      clearTimeout(txTimer);
-      txTimer = setTimeout(() => {
-        if (txActive) {
-          toast('30s transmit limit reached — standby');
-          stopTransmit(true);
-        }
-      }, MAX_TX_MS);
-
-      clearInterval(txTickTimer);
-      txTickTimer = setInterval(syncStripUi, 500);
-      syncStripUi();
-      return true;
     }
 
     function stopTransmit(withRoger = true) {
       if (!txActive) return;
       const slot = currentSlot();
+      // Flush final encoded audio frame before ending transmission
+      if (txFlushFn) {
+        try { txFlushFn(); } catch {}
+        txFlushFn = null;
+      }
       txActive = false;
       txLatched = false;
+      txHasSpoken = false;
       txTargetHandle = '';
       clearTimeout(txTimer);
       clearInterval(txTickTimer);
@@ -1182,7 +1612,9 @@
         txSilentGain = null;
       }
       if (txStream) {
-        txStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+        if (txStream !== voxStream) {
+          txStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+        }
         txStream = null;
       }
 
@@ -1192,11 +1624,444 @@
       }
 
       setNeedleAngle(0);
-      notifyAndroidAudio('idle', 5);
+      if (!voxArmed) {
+        notifyAndroidAudio('idle', 5);
+      }
       if (withRoger) playRadioTone('roger');
       syncStripUi();
       if ((state.bgCallMode || 'queue') === 'queue' && bgQueue.length) {
         setTimeout(() => drainBgQueue(), 320);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Optional Continuous Hands-Free Mode (VOX) — Explicit Opt-In Only
+    // -------------------------------------------------------------------------
+    async function armVox() {
+      if (voxArmed || voxArming) return true;
+      if (!state.enabled) setEnabled(true);
+      if (micMuted) {
+        toast('Unmute microphone before enabling hands-free CB', true);
+        return false;
+      }
+      const slot = currentSlot();
+      const ws = sockets[slot];
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        connectSlot(slot);
+        toast('Connecting to CB channel… try arming VOX again in a second', true);
+        return false;
+      }
+      voxArming = true;
+      try {
+        if (window.isRouteWeatherAndroid && window.AndroidRoute?.cbHasMicPermission && !window.AndroidRoute.cbHasMicPermission()) {
+          window.AndroidRoute.cbEnsureMicPermission?.();
+          toast('Allow Microphone permission for hands-free CB');
+          return false;
+        }
+        const acq = await acquireAndroidMicForTx(currentPriority());
+        if (acq && acq.ok === false) {
+          toast(acq.reason || 'Microphone busy in another app', true);
+          return false;
+        }
+        if (!navigator.mediaDevices?.getUserMedia) {
+          notifyAndroidAudio('idle', 5);
+          toast('Microphone unavailable', true);
+          return false;
+        }
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+              channelCount: 1,
+            },
+          });
+        } catch (err) {
+          notifyAndroidAudio('idle', 5);
+          toast(`VOX mic unavailable (${err?.name || 'busy'})`, true);
+          return false;
+        }
+        const ctx = ensureAudioCtx();
+        if (!ctx) {
+          stream.getTracks().forEach(t => t.stop());
+          notifyAndroidAudio('idle', 5);
+          return false;
+        }
+        voxStream = stream;
+        voxPreroll = new Uint8Array(VOX_PREROLL_SAMPLES);
+        voxPrerollHead = 0;
+        voxPrerollCount = 0;
+        voxNoiseFloor = 0.005;
+        voxResampler = createTxResampler(ctx.sampleRate, ULAW_RATE);
+        const srcNode = ctx.createMediaStreamSource(stream);
+        const procNode = ctx.createScriptProcessor(2048, 1, 1);
+        const silentGain = ctx.createGain();
+        silentGain.gain.value = 0;
+        voxSourceNode = srcNode;
+        voxProcNode = procNode;
+        voxSilentGain = silentGain;
+        voxArmed = true;
+
+        let speechFrames = 0;
+        procNode.onaudioprocess = ev => {
+          if (!voxArmed || txActive || txStarting || micMuted) {
+            speechFrames = 0;
+            return;
+          }
+          // Do not self-trigger on incoming CB RX, replay, or TTS/WX announcements
+          const rxBusy = Boolean(activeRxMeta || replaySource || ttsYieldingPriority > 0 || wxPlaying);
+          const input = ev.inputBuffer.getChannelData(0);
+          const metrics = voxResampler.process(input, byte => {
+            voxPreroll[voxPrerollHead] = byte;
+            voxPrerollHead = (voxPrerollHead + 1) % VOX_PREROLL_SAMPLES;
+            if (voxPrerollCount < VOX_PREROLL_SAMPLES) voxPrerollCount++;
+          });
+          diag.txRms = metrics.rms;
+          diag.txPeak = metrics.peak;
+          if (rxBusy) {
+            speechFrames = 0;
+            return;
+          }
+          const thresh = Math.max(baseVadThreshold() * 1.15, Math.min(0.075, voxNoiseFloor * 2.5));
+          if (metrics.rms >= thresh) {
+            speechFrames++;
+            if (speechFrames >= 2) {
+              speechFrames = 0;
+              void startTransmit({ latched: true, fromVox: true });
+            }
+          } else {
+            speechFrames = 0;
+            voxNoiseFloor = voxNoiseFloor * 0.96 + metrics.rms * 0.04;
+          }
+        };
+
+        srcNode.connect(procNode);
+        procNode.connect(silentGain);
+        silentGain.connect(ctx.destination);
+        playRadioTone('tx_start');
+        toast('Hands-free VOX armed — speak to transmit');
+        syncStripUi();
+        return true;
+      } finally {
+        voxArming = false;
+      }
+    }
+
+    function disarmVox(reason = '') {
+      if (txActive) stopTransmit(false);
+      if (!voxArmed && !voxStream) return;
+      voxArmed = false;
+      if (voxProcNode) {
+        try { voxProcNode.onaudioprocess = null; voxProcNode.disconnect(); } catch {}
+        voxProcNode = null;
+      }
+      if (voxSourceNode) {
+        try { voxSourceNode.disconnect(); } catch {}
+        voxSourceNode = null;
+      }
+      if (voxSilentGain) {
+        try { voxSilentGain.disconnect(); } catch {}
+        voxSilentGain = null;
+      }
+      if (voxStream) {
+        voxStream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+        voxStream = null;
+      }
+      voxPreroll = null;
+      voxPrerollCount = 0;
+      notifyAndroidAudio('idle', 5);
+      if (reason) toast(reason);
+      syncStripUi();
+    }
+
+    function setVoxEnabled(enabled) {
+      if (enabled) {
+        state.txMode = 'vox';
+        saveState(state);
+        return armVox();
+      }
+      disarmVox('Hands-free CB disabled');
+      return true;
+    }
+
+    function setMicMuted(muted) {
+      micMuted = Boolean(muted);
+      if (micMuted && txActive) stopTransmit(false);
+      toast(micMuted ? 'CB microphone muted' : 'CB microphone unmuted');
+      syncStripUi();
+      return true;
+    }
+
+    function handleExternalMicInterrupt(reason = 'another app') {
+      const wasActive = txActive || voxArmed;
+      if (txActive) stopTransmit(false);
+      if (voxArmed) disarmVox('');
+      if (wasActive) {
+        playRadioTone('tx_fail');
+        toast(`CB mic released for ${reason} — tap PTT to re-enable`, true);
+      }
+      diag.micState = 'external_interrupted';
+      syncStripUi();
+    }
+
+    function handleHardwarePtt(action, keyCode = 0, keyName = '') {
+      if (diag.hwLearning) {
+        if (action === 'down' || action === 'toggle') {
+          diag.hwLearning = false;
+          state.hwPttMode = 'custom';
+          state.hwPttKeyCode = Number(keyCode) || 0;
+          saveState(state);
+          syncAndroidHwPtt();
+          toast(`Assigned hardware button: ${keyName || ('Key ' + keyCode)}`);
+          if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
+        }
+        return true;
+      }
+      if (!state.enabled) return false;
+      if (action === 'down' && state.hwPttHold) {
+        if (!txActive) void startTransmit({ latched: false });
+        return true;
+      }
+      if (action === 'up' && state.hwPttHold) {
+        if (txActive) stopTransmit(true);
+        return true;
+      }
+      // Toggle-to-transmit (with automatic silence release) or VOX arm/disarm
+      if (action === 'toggle' || action === 'down') {
+        if (state.txMode === 'vox') {
+          if (voxArmed) disarmVox('Hands-free VOX disarmed');
+          else void armVox();
+        } else if (txActive) {
+          stopTransmit(true);
+        } else {
+          void startTransmit({ latched: true });
+        }
+        return true;
+      }
+      return false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Mandatory Self-Testing: Local Mic Loopback & Private Cloudflare Echo Test
+    // -------------------------------------------------------------------------
+    async function captureEncodedSample(durationMs = 3200, onFrame = null) {
+      if (txActive) stopTransmit(false);
+      if (voxArmed) disarmVox('');
+      stopRxPlayback(true);
+      const acq = await acquireAndroidMicForTx(currentPriority());
+      if (acq && acq.ok === false) throw new Error(acq.reason || 'Mic busy in another app');
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone unavailable');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+      const ctx = ensureAudioCtx();
+      if (!ctx) {
+        stream.getTracks().forEach(t => t.stop());
+        notifyAndroidAudio('idle', 5);
+        throw new Error('Web Audio unavailable');
+      }
+      diag.sampleRate = ctx.sampleRate || 0;
+      const srcNode = ctx.createMediaStreamSource(stream);
+      const procNode = ctx.createScriptProcessor(2048, 1, 1);
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+
+      const resampler = createTxResampler(ctx.sampleRate, ULAW_RATE);
+      const rateHundreds = Math.round(ULAW_RATE / 100);
+      const frames = [];
+      let frameBuf = new Uint8Array(4 + TX_FRAME_SAMPLES);
+      frameBuf[0] = 0x01; frameBuf[1] = 0x01;
+      frameBuf[2] = (rateHundreds >> 8) & 0xff; frameBuf[3] = rateHundreds & 0xff;
+      let frameIdx = 4;
+      let maxPeak = 0;
+      let rmsSum = 0;
+      let rmsCount = 0;
+      let clippedSamples = 0;
+
+      const pushFrame = () => {
+        if (frameIdx <= 4) return;
+        const copy = frameBuf.slice(0, frameIdx);
+        frames.push(copy);
+        if (onFrame) onFrame(copy);
+        frameIdx = 4;
+      };
+
+      procNode.onaudioprocess = ev => {
+        const input = ev.inputBuffer.getChannelData(0);
+        const m = resampler.process(input, b => {
+          frameBuf[frameIdx++] = b;
+          if (frameIdx >= frameBuf.length) pushFrame();
+        });
+        if (m.peak > maxPeak) maxPeak = m.peak;
+        rmsSum += m.rms;
+        rmsCount++;
+        clippedSamples += m.clipped;
+        diag.txPeak = m.peak;
+        diag.txRms = m.rms;
+        diag.txClipped = clippedSamples > 4;
+      };
+
+      srcNode.connect(procNode);
+      procNode.connect(silentGain);
+      silentGain.connect(ctx.destination);
+
+      await new Promise(r => setTimeout(r, durationMs));
+      pushFrame();
+
+      try { procNode.onaudioprocess = null; procNode.disconnect(); } catch {}
+      try { srcNode.disconnect(); } catch {}
+      try { silentGain.disconnect(); } catch {}
+      stream.getTracks().forEach(t => { try { t.stop(); } catch {} });
+      notifyAndroidAudio('idle', 5);
+      // Allow Android audio router to restore normal/A2DP playback before replaying sample
+      if (window.isRouteWeatherAndroid) await new Promise(r => setTimeout(r, 260));
+
+      return {
+        frames,
+        sampleRate: ctx.sampleRate,
+        avgRms: rmsCount ? rmsSum / rmsCount : 0,
+        maxPeak,
+        clippedSamples,
+      };
+    }
+
+    function playEncodedFrames(frames, onComplete) {
+      const ctx = ensureAudioCtx();
+      const master = ensureRxMasterGain();
+      if (!ctx || !master || !frames.length) {
+        onComplete?.();
+        return;
+      }
+      const sched = createRxScheduler({ baseCushionSec: 0.08 });
+      let totalSec = 0;
+      for (const frame of frames) {
+        const payload = frame.length > 4 && frame[0] === 0x01 ? frame.subarray(4) : frame;
+        const rateH = frame.length > 4 && frame[0] === 0x01 ? ((frame[2] << 8) | frame[3]) : Math.round(ULAW_RATE / 100);
+        const rate = rateH >= 80 && rateH <= 480 ? rateH * 100 : ULAW_RATE;
+        const floats = decodeUlawBuffer(payload);
+        sched.schedule(ctx, master, floats, rate, Date.now());
+        totalSec += floats.length / rate;
+      }
+      setTimeout(() => {
+        sched.stop();
+        onComplete?.();
+      }, Math.ceil(totalSec * 1000) + 250);
+    }
+
+    async function runLocalLoopbackTest() {
+      if (diag.testRunning) return;
+      diag.testRunning = true;
+      diag.lastTestSummary = 'Recording 3s private local loopback… speak now!';
+      if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
+      toast('Local loopback: speak for 3 seconds…');
+      try {
+        const cap = await captureEncodedSample(3000);
+        const levelHint = cap.maxPeak < 0.015 ? 'Very quiet mic' : cap.clippedSamples > 8 ? 'Clipping detected' : 'Good mic level';
+        diag.lastTestSummary = `Local loopback playing (${cap.frames.length} frames @ ${cap.sampleRate}→12kHz · Peak ${(cap.maxPeak * 100).toFixed(0)}% · ${levelHint})`;
+        if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
+        await new Promise(resolve => playEncodedFrames(cap.frames, resolve));
+        diag.lastTestSummary = `Local OK: ${cap.frames.length} frames, ${cap.sampleRate}Hz→12kHz µ-law, Peak ${(cap.maxPeak * 100).toFixed(0)}%, ${levelHint}`;
+      } catch (err) {
+        diag.lastTestSummary = `Local test failed: ${err?.message || err}`;
+      } finally {
+        diag.testRunning = false;
+        refreshAndroidAudioDiag();
+        if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
+      }
+    }
+
+    async function runServerRoundTripTest() {
+      if (diag.testRunning) return;
+      diag.testRunning = true;
+      diag.lastTestSummary = 'Connecting private Cloudflare echo test…';
+      if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
+      let echoWs = null;
+      try {
+        const echoUrl = `${wsBase()}/ws/echo`;
+        const wsOpen = await new Promise(resolve => {
+          let settled = false;
+          const timer = setTimeout(() => { if (!settled) { settled = true; resolve(false); } }, 3000);
+          try {
+            echoWs = new WebSocket(echoUrl);
+            echoWs.binaryType = 'arraybuffer';
+            echoWs.onopen = () => {
+              if (!settled) { settled = true; clearTimeout(timer); resolve(true); }
+            };
+            echoWs.onerror = () => {
+              if (!settled) { settled = true; clearTimeout(timer); resolve(false); }
+            };
+            echoWs.onclose = () => {
+              if (!settled) { settled = true; clearTimeout(timer); resolve(false); }
+            };
+          } catch {
+            clearTimeout(timer);
+            resolve(false);
+          }
+        });
+
+        if (!wsOpen || !echoWs || echoWs.readyState !== WebSocket.OPEN) {
+          // Graceful fallback if production Cloudflare worker hasn't been deployed with /ws/echo yet
+          diag.lastTestSummary = 'Production server /ws/echo not yet deployed — running private WS ping + local codec loopback…';
+          if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
+          const activeWs = sockets[currentSlot()];
+          if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+            try { activeWs.send(JSON.stringify({ type: 'ping', ts: Date.now() })); } catch {}
+          }
+          const cap = await captureEncodedSample(3000);
+          await new Promise(resolve => playEncodedFrames(cap.frames, resolve));
+          diag.lastTestSummary = `Local fallback OK (${cap.frames.length} frames, RTT ${diag.wsRttMs ?? '—'}ms). Deploy v0.43 atlas-radio worker to enable live /ws/echo.`;
+          return;
+        }
+
+        const returnedFrames = [];
+        const sentTimes = [];
+        const rttSamples = [];
+        echoWs.onmessage = ev => {
+          if (ev.data instanceof ArrayBuffer) {
+            const idx = returnedFrames.length;
+            if (sentTimes[idx]) rttSamples.push(Date.now() - sentTimes[idx]);
+            returnedFrames.push(new Uint8Array(ev.data));
+          }
+        };
+
+        echoWs.send(JSON.stringify({ type: 'echo_start' }));
+        toast('Server round-trip: speak for 3 seconds (private — not broadcast)…');
+        diag.lastTestSummary = 'Recording & streaming 3s private Cloudflare round-trip…';
+        if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
+
+        const cap = await captureEncodedSample(3000, frame => {
+          if (echoWs && echoWs.readyState === WebSocket.OPEN) {
+            sentTimes.push(Date.now());
+            try { echoWs.send(frame.buffer); } catch {}
+          }
+        });
+        try { echoWs.send(JSON.stringify({ type: 'echo_end' })); } catch {}
+        await new Promise(r => setTimeout(r, 450));
+        try { echoWs.close(); } catch {}
+
+        const avgRtt = rttSamples.length
+          ? Math.round(rttSamples.reduce((a, b) => a + b, 0) / rttSamples.length)
+          : (diag.wsRttMs ?? 0);
+        if (avgRtt > 0) diag.wsRttMs = avgRtt;
+
+        if (!returnedFrames.length) {
+          diag.lastTestSummary = `Server echo returned 0/${cap.frames.length} frames (check connection or worker version).`;
+          return;
+        }
+        diag.lastTestSummary = `Playing ${returnedFrames.length}/${cap.frames.length} echoed frames (RTT ${avgRtt}ms)…`;
+        if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
+        await new Promise(resolve => playEncodedFrames(returnedFrames, resolve));
+        const lossPct = cap.frames.length ? Math.max(0, Math.round((1 - returnedFrames.length / cap.frames.length) * 100)) : 0;
+        diag.lastTestSummary = `Server Round-Trip OK: ${returnedFrames.length}/${cap.frames.length} frames (${lossPct}% loss, RTT ${avgRtt}ms, Peak ${(cap.maxPeak * 100).toFixed(0)}%)`;
+      } catch (err) {
+        diag.lastTestSummary = `Server test failed: ${err?.message || err}`;
+      } finally {
+        try { echoWs?.close(); } catch {}
+        diag.testRunning = false;
+        refreshAndroidAudioDiag();
+        if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
       }
     }
 
@@ -1517,6 +2382,7 @@
       state.enabled = Boolean(next);
       saveState(state);
       if (!state.enabled) {
+        if (voxArmed) disarmVox('');
         stopTransmit(false);
         stopRxPlayback();
         syncConnections();
@@ -1533,6 +2399,7 @@
       const norm = normalizeChannelId(raw);
       if (!norm) return false;
       if (txActive) stopTransmit(false);
+      if (voxArmed) disarmVox('Hands-free VOX disarmed on channel change');
       state.channel = norm;
       if (norm.startsWith('CH') && norm !== 'CH17' && norm !== 'CH19') {
         state.lastCustomChannel = norm;
@@ -2101,6 +2968,12 @@
       const pri = state.privatePriority === 'CMP' ? 'CMP' : 'FAM';
       const hasNativeVoice = Boolean(window.isRouteWeatherAndroid && window.AndroidRoute?.getRouterVoice);
       const curVoice = hasNativeVoice ? (window.AndroidRoute.getRouterVoice() || 'ryan') : 'system';
+      const devInfo = refreshAndroidAudioDiag();
+      const micName = devInfo?.inputDevice || (window.isRouteWeatherAndroid ? 'Android default mic' : 'Browser microphone');
+      const outName = devInfo?.outputDevice || (window.isRouteWeatherAndroid ? 'Android active output' : 'Browser speaker');
+      const srText = diag.sampleRate ? `${diag.sampleRate} Hz → 12000 Hz µ-law` : '12000 Hz µ-law';
+      const rttText = diag.wsRttMs !== null ? `${diag.wsRttMs} ms` : '—';
+      const micManualPaused = Boolean(devInfo?.manualSuspended);
       const voiceCardHtml = hasNativeVoice
         ? `<div class="cb-card">
             <h3>Router Voice (Offline Neural)</h3>
@@ -2114,6 +2987,35 @@
             </div>
           </div>`
         : '';
+      const audioRouteHtml = window.isRouteWeatherAndroid
+        ? `<label for="cbAudioRouteSelect" style="margin-top:6px">Audio Routing (Bluetooth / Speaker)</label>
+           <select id="cbAudioRouteSelect">
+             <option value="auto" ${state.audioRoute === 'auto' ? 'selected' : ''}>Auto (Truck BT / Headset / Speaker)</option>
+             <option value="media" ${state.audioRoute === 'media' ? 'selected' : ''}>Truck Bluetooth Stereo / Media (Phone Mic)</option>
+             <option value="bluetooth_sco" ${state.audioRoute === 'bluetooth_sco' ? 'selected' : ''}>Bluetooth Headset Mic + Speaker (HFP/SCO)</option>
+             <option value="speaker" ${state.audioRoute === 'speaker' ? 'selected' : ''}>Phone Speaker &amp; Built-in Mic</option>
+           </select>
+           <div class="cb-actions-2" style="margin-top:8px">
+             <button type="button" id="cbPauseMicBtn">${micManualPaused ? '▶ Resume Router Mic' : '⏸ Pause Mic for Other Apps'}</button>
+             <button type="button" id="cbRefreshDiagBtn">↻ Refresh Audio</button>
+           </div>`
+        : '';
+      const hwPttHtml = window.isRouteWeatherAndroid
+        ? `<div class="cb-card">
+            <h3>Bluetooth / Hardware PTT (Parked Setup)</h3>
+            <select id="cbHwPttSelect">
+              <option value="off" ${state.hwPttMode === 'off' ? 'selected' : ''}>Off (Default — preserve media controls)</option>
+              <option value="headset_hook" ${state.hwPttMode === 'headset_hook' ? 'selected' : ''}>Headset Multifunction Button → CB PTT</option>
+              <option value="media_toggle" ${state.hwPttMode === 'media_toggle' ? 'selected' : ''}>Bluetooth Play/Pause → CB PTT</option>
+              <option value="custom" ${state.hwPttMode === 'custom' ? 'selected' : ''}>Custom Learned Button${state.hwPttKeyCode ? ' (Key ' + state.hwPttKeyCode + ')' : ''}</option>
+            </select>
+            <label class="cb-toggle-row"><input type="checkbox" id="cbHwPttHoldChk" ${state.hwPttHold ? 'checked' : ''}> Hold-to-talk (when hardware supports press &amp; release)</label>
+            <div class="cb-row" style="margin-top:6px">
+              <button type="button" id="cbHwPttLearnBtn">${diag.hwLearning ? 'Listening… press BT button now' : 'Learn Bluetooth / HID Button'}</button>
+            </div>
+            <p class="cb-help">Voice activation ("Router, transmit") always remains available as fallback.</p>
+          </div>`
+        : '';
       body.innerHTML = `
         <div class="cb-card">
           <label for="cbHandleInput">CB Handle</label>
@@ -2124,6 +3026,43 @@
           <label class="cb-toggle-row"><input type="checkbox" id="cbRogerChk" ${state.rogerBeep ? 'checked' : ''}> Subtle radio squelch &amp; roger beep</label>
           <label class="cb-toggle-row"><input type="checkbox" id="cbWxInterruptChk" ${state.wxInterrupt ? 'checked' : ''}> WX Auto-Interrupt &amp; Speak urgent alerts (off = Tone + Flash WX LED)</label>
         </div>
+        <div class="cb-card">
+          <h3>Transmission &amp; Hands-Free</h3>
+          <label for="cbTxModeSelect">Transmission Mode</label>
+          <select id="cbTxModeSelect">
+            <option value="ptt" ${state.txMode !== 'vox' ? 'selected' : ''}>Standard PTT (Default — tap/hold + auto-release)</option>
+            <option value="vox" ${state.txMode === 'vox' ? 'selected' : ''}>Continuous Hands-Free VOX (Experimental — tap PTT to arm)</option>
+          </select>
+          <label for="cbVadSilenceSelect" style="margin-top:6px">Auto-Release Silence Timeout</label>
+          <select id="cbVadSilenceSelect">
+            ${[1000, 1500, 2000, 2500, 3000].map(ms => `
+              <option value="${ms}" ${effectiveVadSilenceMs() === ms ? 'selected' : ''}>${(ms / 1000).toFixed(1)}s${ms === 1500 ? ' (Recommended)' : ''}</option>
+            `).join('')}
+          </select>
+          <label for="cbVoxSensSelect" style="margin-top:6px">Microphone Sensitivity (VAD / VOX)</label>
+          <select id="cbVoxSensSelect">
+            <option value="low" ${state.voxSensitivity === 'low' ? 'selected' : ''}>Low (Loud cab / diesel noise)</option>
+            <option value="medium" ${state.voxSensitivity === 'medium' ? 'selected' : ''}>Medium (Balanced · Default)</option>
+            <option value="high" ${state.voxSensitivity === 'high' ? 'selected' : ''}>High (Quiet cab / headset mic)</option>
+          </select>
+        </div>
+        <div class="cb-card">
+          <h3>Audio Diagnostics &amp; Self-Test (While Parked)</h3>
+          <p class="cb-help" style="margin:0 0 6px;line-height:1.45">
+            <strong>Mic:</strong> ${escHtml(micName)}<br>
+            <strong>Output:</strong> ${escHtml(outName)}<br>
+            <strong>Rate:</strong> ${escHtml(srText)} · <strong>Mic State:</strong> ${escHtml(diag.micState)}<br>
+            <strong>Level:</strong> ${(diag.txPeak * 100).toFixed(0)}%${diag.txClipped ? ' (CLIPPING)' : ''} · <strong>RTT:</strong> ${escHtml(rttText)} · <strong>Jitter:</strong> ${diag.rxJitterMs} ms<br>
+            <strong>RX Underruns/Resets/Dups:</strong> ${diag.rxUnderruns} / ${diag.rxResets} / ${diag.rxDuplicates}
+          </p>
+          ${audioRouteHtml}
+          <div class="cb-actions-2" style="margin-top:8px">
+            <button type="button" id="cbLocalTestBtn" ${diag.testRunning ? 'disabled' : ''}>🎙 Local Loopback</button>
+            <button type="button" id="cbServerTestBtn" ${diag.testRunning ? 'disabled' : ''}>☁ Server Round-Trip</button>
+          </div>
+          ${diag.lastTestSummary ? `<p class="cb-help" style="margin-top:6px;color:#bfe4ff">${escHtml(diag.lastTestSummary)}</p>` : ''}
+        </div>
+        ${hwPttHtml}
         ${voiceCardHtml}
         <div class="cb-card">
           <h3>Background Calls (FAM / CMP)</h3>
@@ -2140,7 +3079,7 @@
         </div>
         <div class="cb-card">
           <h3>Hands-Free "Router" Voice Commands</h3>
-          <p class="cb-help">"Router, channel 19" · "Router, family channel" · "Router, company channel" · "Router, report debris / stopped car / crash" · "Router, search YouTube for …" · "Router, transmit" · "Router, say again"</p>
+          <p class="cb-help">"Router, channel 19" · "Router, transmit" · "Router, enable hands-free CB" · "Router, disable hands-free CB" · "Router, mute microphone" · "Router, say again"</p>
         </div>
       `;
       if ($id('cbSaveHandleBtn')) {
@@ -2211,6 +3150,86 @@
           });
         };
       }
+      if ($id('cbTxModeSelect')) {
+        $id('cbTxModeSelect').onchange = e => {
+          const next = e.target.value === 'vox' ? 'vox' : 'ptt';
+          state.txMode = next;
+          saveState(state);
+          if (next !== 'vox' && voxArmed) disarmVox('');
+          toast(next === 'vox' ? 'VOX selected — tap PTT to arm hands-free' : 'Standard PTT selected');
+          syncStripUi();
+        };
+      }
+      if ($id('cbVadSilenceSelect')) {
+        $id('cbVadSilenceSelect').onchange = e => {
+          state.vadSilenceMs = Math.max(1000, Math.min(3000, Number(e.target.value) || DEFAULT_VAD_SILENCE_MS));
+          saveState(state);
+          toast(`Silence auto-release: ${(state.vadSilenceMs / 1000).toFixed(1)}s`);
+        };
+      }
+      if ($id('cbVoxSensSelect')) {
+        $id('cbVoxSensSelect').onchange = e => {
+          state.voxSensitivity = VAD_THRESHOLD_MAP[e.target.value] ? e.target.value : 'medium';
+          saveState(state);
+          toast(`Mic sensitivity: ${state.voxSensitivity}`);
+        };
+      }
+      if ($id('cbAudioRouteSelect')) {
+        $id('cbAudioRouteSelect').onchange = e => {
+          applyAndroidAudioRoute(e.target.value);
+          toast(`Audio route: ${state.audioRoute}`);
+          renderDialog();
+        };
+      }
+      if ($id('cbPauseMicBtn')) {
+        $id('cbPauseMicBtn').onclick = () => {
+          const next = !Boolean(diag.audioDevices?.manualSuspended);
+          if (next && (txActive || voxArmed)) handleExternalMicInterrupt('manual pause');
+          window.AndroidRoute?.cbSetManualMicSuspended?.(next);
+          refreshAndroidAudioDiag();
+          toast(next ? 'Router mic paused for other apps' : 'Router mic resumed');
+          renderDialog();
+        };
+      }
+      if ($id('cbRefreshDiagBtn')) {
+        $id('cbRefreshDiagBtn').onclick = () => {
+          refreshAndroidAudioDiag();
+          const ws = sockets[currentSlot()];
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            try { ws.send(JSON.stringify({ type: 'ping', ts: Date.now() })); } catch {}
+          }
+          renderDialog();
+        };
+      }
+      if ($id('cbLocalTestBtn')) {
+        $id('cbLocalTestBtn').onclick = () => { void runLocalLoopbackTest(); };
+      }
+      if ($id('cbServerTestBtn')) {
+        $id('cbServerTestBtn').onclick = () => { void runServerRoundTripTest(); };
+      }
+      if ($id('cbHwPttSelect')) {
+        $id('cbHwPttSelect').onchange = e => {
+          state.hwPttMode = e.target.value || 'off';
+          saveState(state);
+          syncAndroidHwPtt();
+          toast(`Hardware PTT: ${state.hwPttMode}`);
+        };
+      }
+      if ($id('cbHwPttHoldChk')) {
+        $id('cbHwPttHoldChk').onchange = e => {
+          state.hwPttHold = Boolean(e.target.checked);
+          saveState(state);
+          syncAndroidHwPtt();
+        };
+      }
+      if ($id('cbHwPttLearnBtn')) {
+        $id('cbHwPttLearnBtn').onclick = () => {
+          diag.hwLearning = !diag.hwLearning;
+          window.AndroidRoute?.cbSetHardwarePttLearn?.(diag.hwLearning);
+          if (diag.hwLearning) toast('Press your Bluetooth / HID button now…');
+          renderDialog();
+        };
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -2255,13 +3274,20 @@
         };
       }
 
-      // PTT button: hold-to-talk (>350ms) OR quick-tap-to-latch (<350ms with VAD silence auto-release)
+      // PTT button: Standard PTT (hold-to-talk >350ms OR quick-tap-to-latch <350ms with VAD silence auto-release)
+      // or VOX mode (tap to arm/disarm continuous hands-free)
       const pttBtn = $id('cbPttBtn');
       if (pttBtn) {
         pttBtn.addEventListener('pointerdown', ev => {
           ev.preventDefault();
           pttPointerId = ev.pointerId;
           try { pttBtn.setPointerCapture(ev.pointerId); } catch {}
+          if (state.txMode === 'vox') {
+            pttDownAt = 0;
+            if (txActive || voxArmed) disarmVox('Hands-free VOX disarmed');
+            else void armVox();
+            return;
+          }
           if (txActive) {
             // Tapping while latched stops TX immediately
             pttDownAt = 0;
@@ -2330,17 +3356,52 @@
 
       window.addEventListener('online',()=>{if(state.enabled)syncConnections()});
       window.addEventListener('offline',()=>{
+        if (voxArmed) disarmVox('Hands-free VOX disarmed (offline)');
         for(const slot of ['pub','fam','cmp'])closeSocket(slot);
         syncStripUi();
       });
 
-      // Periodic GPS & keepalive check (also auto-heals any dropped background FAM/CMP monitor)
+      // Native Android coordinator callbacks
+      window.atlasCbMicReady = (reqId, infoJson) => {
+        if (pendingMicAcquire && pendingMicAcquire.reqId === reqId) {
+          const cb = pendingMicAcquire.resolve;
+          pendingMicAcquire = null;
+          let info = { ok: true };
+          try { if (infoJson) info = JSON.parse(infoJson); } catch {}
+          cb(info);
+        }
+      };
+      window.atlasCbMicInterrupted = reason => {
+        handleExternalMicInterrupt(reason || 'another app');
+      };
+      window.atlasAudioDeviceChanged = infoJson => {
+        try {
+          if (infoJson) diag.audioDevices = JSON.parse(infoJson);
+          if (diag.audioDevices?.micState) diag.micState = diag.audioDevices.micState;
+        } catch {}
+        if ($id('cbRadioDialog')?.open && activeDialogTab === 'settings') renderDialog();
+      };
+      window.atlasCbHardwarePtt = (action, keyCode, keyName) => {
+        return handleHardwarePtt(action, keyCode, keyName);
+      };
+
+      // Sync saved Android audio route & hardware PTT config on startup
+      if (window.isRouteWeatherAndroid) {
+        if (state.audioRoute && state.audioRoute !== 'auto') applyAndroidAudioRoute(state.audioRoute);
+        syncAndroidHwPtt();
+      }
+
+      // Periodic GPS, keepalive & RTT ping check
       posInterval = setInterval(() => {
         if (!state.enabled) return;
         if(connectedFlags.pub&&Date.now()-publicPresenceAt>28000)connectSlot('pub');
         syncConnections();
         for (const slot of ['pub', 'fam', 'cmp']) {
           if (sockets[slot]?.readyState === WebSocket.OPEN) sendPosPayload(sockets[slot], slot);
+        }
+        const activeWs = sockets[currentSlot()];
+        if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+          try { activeWs.send(JSON.stringify({ type: 'ping', ts: Date.now() })); } catch {}
         }
       }, 8000);
 
@@ -2360,13 +3421,21 @@
     return {
       isEnabled: () => state.enabled,
       getState: () => ({ ...state }),
+      getDiagnostics: () => ({ ...diag }),
       setEnabled,
       toggle: () => setEnabled(!state.enabled),
       setChannel,
       setRange,
       setMuted,
+      setMicMuted,
+      setVoxEnabled,
+      isVoxArmed: () => voxArmed,
       startTransmit: () => startTransmit({ latched: true }),
       stopTransmit: () => stopTransmit(true),
+      handleHardwarePtt,
+      handleExternalMicInterrupt,
+      runLocalLoopbackTest,
+      runServerRoundTripTest,
       replayLast,
       openDialog,
       updateWxStatus,
@@ -2379,6 +3448,8 @@
       destroy() {
         clearInterval(posInterval);
         clearInterval(approvalPollInterval);
+        clearInterval(pingInterval);
+        if (voxArmed) disarmVox('');
         stopTransmit(false);
         stopRxPlayback();
         closeSocket('pub');
@@ -2393,5 +3464,13 @@
     normalizeChannelId,
     formatChannelLabel,
     formatRangeLabel,
+    encodeUlawSample,
+    decodeUlawSample,
+    decodeUlawBuffer,
+    createTxResampler,
+    createRxScheduler,
+    frameFingerprint,
+    ULAW_RATE,
+    TX_FRAME_SAMPLES,
   };
 })();

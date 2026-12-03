@@ -162,14 +162,19 @@ export class RadioRoom extends DurableObject {
     const meta = this.getMeta(ws);
     meta.lastSeen = Date.now();
 
-    // Binary frame = live audio frame from an active transmitter
+    // Binary frame = live audio frame from an active transmitter (or private echo self-test)
     if (message instanceof ArrayBuffer || ArrayBuffer.isView(message)) {
+      const src = message instanceof ArrayBuffer ? new Uint8Array(message) : new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+      if (src.byteLength < 5 || src.byteLength > 64 * 1024) return;
+      if (meta.echoTestActive) {
+        // Private self-test: echo ONLY back to originating socket, NEVER relay to other drivers
+        try { ws.send(src.buffer.slice(src.byteOffset, src.byteOffset + src.byteLength)); } catch {}
+        return;
+      }
       this.pruneExpiredTalkers();
       const tx = this.activeTalkers.get(meta.clientId);
       if (!tx) return;
       tx.lastAudioAt = Date.now();
-      const src = message instanceof ArrayBuffer ? new Uint8Array(message) : new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
-      if (src.byteLength < 5 || src.byteLength > 64 * 1024) return;
       // Stamp server-assigned sender slotId into byte 1 so listeners can demux overlapping talkers cleanly
       const stamped = new Uint8Array(src);
       if (stamped[0] === 0x01) {
@@ -281,9 +286,8 @@ export class RadioRoom extends DurableObject {
 
       case 'tx_start': {
         this.pruneExpiredTalkers();
-        // True open-carrier CB: never lock out PTT with "Channel busy".
-        // If 4+ carriers pile up, drop the oldest carrier so fresh break-ins always work.
-        if (this.activeTalkers.size >= 4 && !this.activeTalkers.has(meta.clientId)) {
+        // True open-carrier CB: allow natural concurrent conversations (up to 8 simultaneous talkers).
+        if (this.activeTalkers.size >= 8 && !this.activeTalkers.has(meta.clientId)) {
           const oldestKey = this.activeTalkers.keys().next().value;
           const oldest = this.activeTalkers.get(oldestKey);
           if (oldest) {
@@ -329,7 +333,21 @@ export class RadioRoom extends DurableObject {
       }
 
       case 'ping': {
-        this.sendJson(ws, {type: 'pong', ts: Date.now()});
+        this.sendJson(ws, {type: 'pong', ts: Date.now(), clientTs: data.ts || null});
+        break;
+      }
+
+      case 'echo_start': {
+        meta.echoTestActive = true;
+        this.setMeta(ws, meta);
+        this.sendJson(ws, {type: 'echo_started', ts: Date.now()});
+        break;
+      }
+
+      case 'echo_end': {
+        meta.echoTestActive = false;
+        this.setMeta(ws, meta);
+        this.sendJson(ws, {type: 'echo_ended', ts: Date.now()});
         break;
       }
 

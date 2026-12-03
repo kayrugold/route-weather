@@ -96,4 +96,161 @@ test('atlas-commands parses Phase 4 CB radio voice commands', () => {
   assert.deepEqual({ ...parseCommand('Router, play Brian Greene on YouTube') }, {
     action: 'media_search', value: 'Brian Greene', label: 'YouTube: Brian Greene',
   });
+  // v0.43 hands-free VOX & mic mute commands
+  assert.deepEqual({ ...parseCommand('Router, enable hands-free CB') }, {
+    action: 'cb_vox', value: true, label: 'Hands-free CB on',
+  });
+  assert.deepEqual({ ...parseCommand('Router, disable hands-free CB') }, {
+    action: 'cb_vox', value: false, label: 'Hands-free CB off',
+  });
+  assert.deepEqual({ ...parseCommand('Router, mute microphone') }, {
+    action: 'cb_mic_mute', value: true, label: 'Microphone muted',
+  });
+  assert.deepEqual({ ...parseCommand('Router, unmute microphone') }, {
+    action: 'cb_mic_mute', value: false, label: 'Microphone unmuted',
+  });
+});
+
+test('v0.43 µ-law codec round-trip accuracy and dynamic range', () => {
+  const ctx = loadBrowserScript('../../assets/atlas-cb-radio.js');
+  const { encodeUlawSample, decodeUlawSample, decodeUlawBuffer } = ctx.atlasCbRadio;
+
+  // Silence stays near zero
+  const zeroDecoded = decodeUlawSample(encodeUlawSample(0));
+  assert.ok(Math.abs(zeroDecoded) < 0.002, `expected ~0, got ${zeroDecoded}`);
+
+  // 1 kHz sine wave at 12 kHz should achieve > 30 dB SNR through 8-bit µ-law
+  const n = 960;
+  const orig = new Float32Array(n);
+  const encoded = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    orig[i] = 0.5 * Math.sin((2 * Math.PI * 1000 * i) / 12000);
+    encoded[i] = encodeUlawSample(orig[i]);
+  }
+  const decoded = decodeUlawBuffer(encoded);
+  let sigPow = 0, errPow = 0;
+  for (let i = 0; i < n; i++) {
+    sigPow += orig[i] * orig[i];
+    const d = orig[i] - decoded[i];
+    errPow += d * d;
+  }
+  const snrDb = 10 * Math.log10(sigPow / Math.max(1e-12, errPow));
+  assert.ok(snrDb > 30, `expected µ-law SNR > 30 dB, got ${snrDb.toFixed(1)} dB`);
+});
+
+test('v0.43 anti-aliased TX resampler attenuates out-of-band noise and detects clipping', () => {
+  const ctx = loadBrowserScript('../../assets/atlas-cb-radio.js');
+  const { createTxResampler, decodeUlawBuffer } = ctx.atlasCbRadio;
+
+  // 48 kHz -> 12 kHz: compare 1 kHz in-band voice vs 15 kHz out-of-band tone (would alias to 3 kHz without LPF)
+  function measureOutputRms(freqHz, amp = 0.5) {
+    const resampler = createTxResampler(48000, 12000);
+    const input = new Float32Array(4800); // 100ms @ 48 kHz
+    for (let i = 0; i < input.length; i++) {
+      input[i] = amp * Math.sin((2 * Math.PI * freqHz * i) / 48000);
+    }
+    const bytes = [];
+    const metrics = resampler.process(input, b => bytes.push(b));
+    const out = decodeUlawBuffer(new Uint8Array(bytes));
+    let sumSq = 0;
+    for (let i = 100; i < out.length; i++) sumSq += out[i] * out[i];
+    return { rms: Math.sqrt(sumSq / (out.length - 100)), metrics, outLen: out.length };
+  }
+
+  const voice = measureOutputRms(1000, 0.5);
+  const alias = measureOutputRms(15000, 0.5);
+  assert.equal(voice.outLen, 1200, '100ms @ 48kHz should decimate to 1200 samples @ 12kHz');
+  assert.ok(voice.rms > alias.rms * 5, `expected 15kHz alias attenuation >5x (voice=${voice.rms.toFixed(3)}, alias=${alias.rms.toFixed(3)})`);
+
+  // Clipping indicator triggers on hot signal
+  const hot = measureOutputRms(1000, 1.0);
+  assert.ok(hot.metrics.clipped > 0, 'expected clipping detector to flag full-scale input');
+});
+
+test('v0.43 RxScheduler prevents overlapping playback on burst resets and suppresses duplicate frames', () => {
+  const ctx = loadBrowserScript('../../assets/atlas-cb-radio.js');
+  const { createRxScheduler } = ctx.atlasCbRadio;
+
+  let fakeNowSec = 10.0;
+  const createdNodes = [];
+  const fakeCtx = {
+    get currentTime() { return fakeNowSec; },
+    createBuffer(ch, len, rate) {
+      return { duration: len / rate, copyToChannel() {} };
+    },
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        startedAt: null,
+        stopped: false,
+        disconnected: false,
+        onended: null,
+        connect() {},
+        disconnect() { this.disconnected = true; },
+        start(t) { this.startedAt = t; },
+        stop() { this.stopped = true; },
+      };
+      createdNodes.push(node);
+      return node;
+    },
+  };
+
+  const sched = createRxScheduler();
+  const frameA = new Float32Array(960); // 80ms @ 12kHz
+  const rawA = new Uint8Array(960).fill(0x55);
+
+  // Schedule 1st frame
+  const r1 = sched.schedule(fakeCtx, {}, frameA, 12000, 1000, rawA);
+  assert.equal(r1.scheduled, true);
+  assert.equal(r1.event, 'initial');
+
+  // Identical duplicate frame arriving 10ms later must be suppressed
+  const dup = sched.schedule(fakeCtx, {}, frameA, 12000, 1010, rawA);
+  assert.equal(dup.scheduled, false);
+  assert.equal(dup.reason, 'duplicate');
+  assert.equal(sched.getStats().duplicateFrames, 1);
+
+  // Simulate a giant cellular burst of 10 distinct frames arriving at once (exceeding 650ms maxLead)
+  for (let i = 0; i < 10; i++) {
+    const raw = new Uint8Array(960).fill((i + 1) & 0xff);
+    sched.schedule(fakeCtx, {}, frameA, 12000, 1080 + i * 5, raw);
+  }
+  assert.ok(sched.getStats().resets >= 1, 'expected burst to trigger clean scheduler reset');
+  // Every node created before the reset MUST have been stopped so audio NEVER overlaps/echoes!
+  const stoppedCount = createdNodes.filter(n => n.stopped).length;
+  assert.ok(stoppedCount >= 7, `expected prior queued nodes to be cancelled on reset, stopped=${stoppedCount}`);
+
+  // Clean stop cancels all remaining nodes
+  sched.stop();
+  assert.equal(sched.getActiveCount(), 0);
+});
+
+test('v0.43 supports 1, 2, 3, and 5 simultaneous talkers independently without interference', () => {
+  const ctx = loadBrowserScript('../../assets/atlas-cb-radio.js');
+  const { createRxScheduler } = ctx.atlasCbRadio;
+
+  const fakeCtx = {
+    currentTime: 5.0,
+    createBuffer(ch, len, rate) { return { duration: len / rate, copyToChannel() {} }; },
+    createBufferSource() {
+      return { connect() {}, disconnect() {}, start() {}, stop() {}, onended: null };
+    },
+  };
+
+  for (const talkerCount of [1, 2, 3, 5]) {
+    const schedulers = Array.from({ length: talkerCount }, () => createRxScheduler());
+    const frame = new Float32Array(960);
+    for (let t = 0; t < talkerCount; t++) {
+      const raw = new Uint8Array(960).fill(0x20 + t);
+      const res = schedulers[t].schedule(fakeCtx, {}, frame, 12000, 5000 + t, raw);
+      assert.equal(res.scheduled, true);
+      assert.equal(schedulers[t].getActiveCount(), 1);
+    }
+    // Stopping talker 0 does not affect other concurrent talkers
+    schedulers[0].stop();
+    assert.equal(schedulers[0].getActiveCount(), 0);
+    for (let t = 1; t < talkerCount; t++) {
+      assert.equal(schedulers[t].getActiveCount(), 1);
+    }
+  }
 });

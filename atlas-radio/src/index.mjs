@@ -36,9 +36,43 @@ export default {
 
     if (path === '/health' || path === '/') {
       return withCors(
-        Response.json({ok: true, service: 'atlas-radio', version: '1.0.0'}),
+        Response.json({ok: true, service: 'atlas-radio', version: '1.1.0', echoSupported: true}),
         request
       );
+    }
+
+    // Private self-test echo WebSocket: /ws/echo (never relays to any other client)
+    if (path === '/ws/echo') {
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+        return withCors(new Response('Expected WebSocket upgrade', {status: 426}), request);
+      }
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      server.accept();
+      server.send(JSON.stringify({type: 'echo_ready', service: 'atlas-radio', ts: Date.now()}));
+      server.addEventListener('message', ev => {
+        try {
+          if (typeof ev.data === 'string') {
+            const msg = JSON.parse(ev.data);
+            if (msg && msg.type === 'ping') {
+              server.send(JSON.stringify({type: 'pong', ts: Date.now(), clientTs: msg.ts || null}));
+            } else if (msg && msg.type === 'echo_start') {
+              server.send(JSON.stringify({type: 'echo_started', ts: Date.now()}));
+            } else if (msg && msg.type === 'echo_end') {
+              server.send(JSON.stringify({type: 'echo_ended', ts: Date.now()}));
+            }
+            return;
+          }
+          // Echo binary audio frame ONLY back to this originating socket
+          if (ev.data instanceof ArrayBuffer || ArrayBuffer.isView(ev.data)) {
+            const bytes = ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
+            if (bytes.byteLength >= 5 && bytes.byteLength <= 64 * 1024) {
+              server.send(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+            }
+          }
+        } catch {}
+      });
+      return new Response(null, {status: 101, webSocket: client});
     }
 
     const dirStub = () => env.GROUP_DIRECTORY.get(env.GROUP_DIRECTORY.idFromName('global'));
