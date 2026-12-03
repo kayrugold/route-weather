@@ -219,8 +219,8 @@ test('v0.43 RxScheduler prevents overlapping playback on burst resets and suppre
   assert.equal(s1.scheduled, true, 'first silence frame must play');
   assert.equal(s2.scheduled, true, 'consecutive silence frame must not be dropped as duplicate');
 
-  // Simulate a giant cellular burst of 10 distinct frames arriving at once (exceeding 650ms maxLead)
-  for (let i = 0; i < 10; i++) {
+  // Simulate a giant cellular burst of 18 distinct frames arriving at once (exceeding 1200ms maxLead)
+  for (let i = 0; i < 18; i++) {
     const raw = new Uint8Array(960).fill((i + 1) & 0xff);
     sched.schedule(fakeCtx, {}, speechFrame, 12000, 1080 + i * 5, raw);
   }

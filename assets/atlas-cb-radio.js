@@ -202,7 +202,7 @@
     const baseCushionSec = opts.baseCushionSec ?? 0.090;
     const minCushionSec = opts.minCushionSec ?? 0.080;
     const maxCushionSec = opts.maxCushionSec ?? 0.220;
-    const maxLeadSec = opts.maxLeadSec ?? 0.650;
+    const maxLeadSec = opts.maxLeadSec ?? 1.200;
 
     const activeNodes = new Set();
     let nextTime = 0;
@@ -2001,20 +2001,50 @@
         onComplete?.();
         return;
       }
-      const sched = createRxScheduler({ baseCushionSec: 0.08 });
-      let totalSec = 0;
+      // Decode and concatenate all frames into ONE seamless AudioBuffer so self-test playback
+      // never triggers live jitter-scheduler resets or frame-boundary gaps.
+      let sampleRate = ULAW_RATE;
+      const decodedChunks = [];
+      let totalSamples = 0;
       for (const frame of frames) {
-        const payload = frame.length > 4 && frame[0] === 0x01 ? frame.subarray(4) : frame;
-        const rateH = frame.length > 4 && frame[0] === 0x01 ? ((frame[2] << 8) | frame[3]) : Math.round(ULAW_RATE / 100);
-        const rate = rateH >= 80 && rateH <= 480 ? rateH * 100 : ULAW_RATE;
+        const hasHeader = frame.length > 4 && frame[0] === 0x01;
+        const payload = hasHeader ? frame.subarray(4) : frame;
+        if (hasHeader) {
+          const rateH = (frame[2] << 8) | frame[3];
+          if (rateH >= 80 && rateH <= 480) sampleRate = rateH * 100;
+        }
         const floats = decodeUlawBuffer(payload);
-        sched.schedule(ctx, master, floats, rate, Date.now());
-        totalSec += floats.length / rate;
+        decodedChunks.push(floats);
+        totalSamples += floats.length;
       }
-      setTimeout(() => {
-        sched.stop();
+      if (!totalSamples) {
         onComplete?.();
-      }, Math.ceil(totalSec * 1000) + 250);
+        return;
+      }
+      const merged = new Float32Array(totalSamples);
+      let off = 0;
+      for (const chunk of decodedChunks) {
+        merged.set(chunk, off);
+        off += chunk.length;
+      }
+      const buf = ctx.createBuffer(1, merged.length, sampleRate);
+      buf.copyToChannel(merged, 0);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(master);
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        try { src.disconnect(); } catch {}
+        onComplete?.();
+      };
+      const fallbackTimer = setTimeout(finish, Math.ceil((merged.length / sampleRate) * 1000) + 500);
+      src.onended = () => {
+        clearTimeout(fallbackTimer);
+        finish();
+      };
+      src.start();
     }
 
     async function runLocalLoopbackTest() {
