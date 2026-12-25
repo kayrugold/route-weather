@@ -1,0 +1,71 @@
+{
+  "month": "2026-12",
+  "measuredFrom": "2026-12",
+  "coverage": {
+    "known": {
+      "currentMonth": true,
+      "measuredFrom": "2026-12"
+    },
+    "unknown": {
+      "historical": true,
+      "completeProviderTotals": false,
+      "note": "TomTom activity before the measuredFrom month has no durable record; historical counts are unknown and are never estimated. Exact provider totals are not asserted."
+    }
+  },
+  "buckets": {
+    "search": {
+      "reservations": {"total": 3, "demo": 1},
+      "caps": {"total": 2400, "demo": 200},
+      "remaining": {"total": 2397, "demo": 199},
+      "outbound": {
+        "app": {"attempts": 1, "successes": 1, "http_failures": 0, "network_failures": 0},
+        "demo": {"attempts": 0, "successes": 0, "http_failures": 0, "network_failures": 0}
+      }
+    },
+    "places": {
+      "reservations": {"total": 0, "demo": 0},
+      "caps": {"total": 2400, "demo": 200},
+      "remaining": {"total": 2400, "demo": 200},
+      "outbound": {
+        "app": {"attempts": 0, "successes": 0, "http_failures": 0, "network_failures": 0},
+        "demo": {"attempts": 0, "successes": 0, "http_failures": 0, "network_failures": 0}
+      }
+    },
+    "routing": {
+      "reservations": {"total": 10, "demo": 4},
+      "caps": {"total": 5000, "demo": 500},
+      "remaining": {"total": 4990, "demo": 496},
+      "outbound": {
+        "app": {"attempts": 0, "successes": 0, "http_failures": 0, "network_failures": 0},
+        "demo": {"attempts": 1, "successes": 0, "http_failures": 0, "network_failures": 1}
+      }
+    },
+    "reverse": {
+      "reservations": {"total": 0, "demo": 0},
+      "caps": {"total": 2000, "demo": 200},
+      "remaining": {"total": 2000, "demo": 200},
+      "outbound": {
+        "app": {"attempts": 0, "successes": 0, "http_failures": 0, "network_failures": 0},
+        "demo": {"attempts": 0, "successes": 0, "http_failures": 0, "network_failures": 0}
+      }
+    },
+    "traffic": {
+      "reservations": {"total": 0, "demo": 0},
+      "caps": {"total": 10000, "demo": 1000},
+      "remaining": {"total": 10000, "demo": 1000},
+      "outbound": {
+        "app": {"attempts": 0, "successes": 0, "http_failures": 0, "network_failures": 0},
+        "demo": {"attempts": 0, "successes": 0, "http_failures": 0, "network_failures": 0}
+      }
+    },
+    "incidents": {
+      "reservations": {"total": 0, "demo": 0},
+      "caps": {"total": 10000, "demo": 1500},
+      "remaining": {"total": 10000, "demo": 1500},
+      "outbound": {
+        "app": {"attempts": 0, "successes": 0, "http_failures": 0, "network_failures": 0},
+        "demo": {"attempts": 0, "successes": 0, "http_failures": 0, "network_failures": 0}
+      }
+    }
+  }
+}

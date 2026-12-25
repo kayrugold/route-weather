@@ -15,6 +15,7 @@ export default defineConfig({
       CLIENT_RATE: bindings.rateLimit({namespace: '10201', simple: {limit: 60, period: 60}}),
       REPORT_WRITE_RATE: bindings.rateLimit({namespace: '10202', simple: {limit: 10, period: 60}}),
       STUDIO_TRAFFIC: bindings.text('on'),
+      REPORT: bindings.worker({worker: 'route-weather', exportName: 'report'}),
     },
     exports: {
       TripQuota: exports.durableObject({storage: 'sqlite'}),

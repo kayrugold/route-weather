@@ -140,7 +140,7 @@ export function isTomTomEndpoint(path) {
   return ['/search', '/route', '/nearest-road', '/provider-status'].includes(path) || path.startsWith('/traffic/');
 }
 
-export async function handleTomTom(request, path, env, client, fetchUpstream = globalThis.fetch.bind(globalThis)) {
+export async function handleTomTom(request, path, env, client, fetchUpstream = globalThis.fetch.bind(globalThis), recordOutbound = async () => {}) {
   if (request.method !== 'GET') return error('Method not allowed.', 405);
   const traffic = env.STUDIO_TRAFFIC === 'on';
   if (path === '/provider-status') return json({studioTraffic: Boolean(traffic && env.TOMTOM_API_KEY), placesSearch: Boolean(env.TOMTOM_API_KEY && env.QUOTA)});
@@ -173,60 +173,71 @@ export async function handleTomTom(request, path, env, client, fetchUpstream = g
       upstreamHeaders.Accept = 'image/png';
     }
     else upstream.searchParams.set('key', env.TOMTOM_API_KEY);
-    const response = await fetchUpstream(upstream.href, {
-      headers: upstreamHeaders,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(12000),
-    });
-    if (response.status === 429) {
-      if (bucket !== 'traffic') return error('TomTom is at its usage limit. Try again later.', 429);
-      const value = response.headers.get('Retry-After');
-      const seconds = value && Number.isFinite(Number(value)) ? Number(value) : (Date.parse(value) - Date.now()) / 1000;
-      return json({
-        error: 'TomTom is throttling traffic requests.',
-        retryAfterSeconds: Number.isFinite(seconds) ? Math.max(2, Math.ceil(seconds)) : 5,
-      }, 429);
-    }
-    if (response.status === 401 || response.status === 403) {
-      console.error('TomTom authorization failed', {bucket, status: response.status});
-      return error('TomTom denied access to this service.', 502);
-    }
-    if (bucket === 'routing' && response.status === 400) return error('No road route found. Try different route points.', 404);
-    if (!response.ok) return error('TomTom service is temporarily unavailable.', 502);
-    if (bucket === 'traffic') {
-      if (!response.headers.get('Content-Type')?.startsWith('image/png')) return error('Invalid traffic tile.', 502);
-      return new Response(response.body, {headers: {...headers, 'Content-Type': 'image/png'}});
-    }
-    phase = 'TomTom response';
-    const data = await response.json();
-    if (bucket === 'places' && new URL(request.url).searchParams.get('mode') === 'facilities') {
-      const items = (data.results || []).flatMap(item => {
-        if (!Number.isFinite(item.position?.lat) || !Number.isFinite(item.position?.lon)) return [];
-        return [{id: item.id, lat: item.position.lat, lon: item.position.lon,
-          name: item.poi?.name || 'Unnamed facility', brand: item.poi?.brands?.map(brand => brand.name).join(' ') || '',
-          address: item.address?.freeformAddress || ''}];
+    let outcome;
+    try {
+      const response = await fetchUpstream(upstream.href, {
+        headers: upstreamHeaders,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(12000),
       });
-      return json({items, total: data.summary?.totalResults ?? items.length,
-        offset: data.summary?.offset ?? Number(upstream.searchParams.get('ofs'))});
-    }
-    if (bucket === 'search' || bucket === 'places') {
-      return json(data.results.flatMap(item => {
-        const address = item.address?.freeformAddress;
-        const label = item.poi?.name ? [item.poi.name, address].filter(Boolean).join(', ') : address;
-        if (!label || !Number.isFinite(item.position?.lat) || !Number.isFinite(item.position?.lon)) return [];
-        return [{lat: item.position.lat, lon: item.position.lon, display_name: label, type: item.type, ...(Number.isFinite(item.dist) ? {distance: item.dist} : {})}];
-      }));
-    }
-    if (bucket === 'reverse') {
-      const result = data.addresses?.[0];
-      const [lat, lon] = (result?.position || '').split(',').filter(x => x.trim()).map(Number);
-      if (![lat, lon].every(Number.isFinite) || meters([near.lon, near.lat], [lon, lat]) > near.radius) {
-        return error('No drivable road close to this tap. Zoom in and tap again.', 404);
+      outcome = response.ok ? 'success' : 'http failure';
+      if (response.status === 429) {
+        if (bucket !== 'traffic') return error('TomTom is at its usage limit. Try again later.', 429);
+        const value = response.headers.get('Retry-After');
+        const seconds = value && Number.isFinite(Number(value)) ? Number(value) : (Date.parse(value) - Date.now()) / 1000;
+        return json({
+          error: 'TomTom is throttling traffic requests.',
+          retryAfterSeconds: Number.isFinite(seconds) ? Math.max(2, Math.ceil(seconds)) : 5,
+        }, 429);
       }
-      return json({lat, lon, label: result.address?.streetName || 'Road waypoint'});
+      if (response.status === 401 || response.status === 403) {
+        console.error('TomTom authorization failed', {bucket, status: response.status});
+        return error('TomTom denied access to this service.', 502);
+      }
+      if (bucket === 'routing' && response.status === 400) return error('No road route found. Try different route points.', 404);
+      if (!response.ok) return error('TomTom service is temporarily unavailable.', 502);
+      if (bucket === 'traffic') {
+        if (!response.headers.get('Content-Type')?.startsWith('image/png')) return error('Invalid traffic tile.', 502);
+        return new Response(response.body, {headers: {...headers, 'Content-Type': 'image/png'}});
+      }
+      phase = 'TomTom response';
+      const data = await response.json();
+      if (bucket === 'places' && new URL(request.url).searchParams.get('mode') === 'facilities') {
+        const items = (data.results || []).flatMap(item => {
+          if (!Number.isFinite(item.position?.lat) || !Number.isFinite(item.position?.lon)) return [];
+          return [{id: item.id, lat: item.position.lat, lon: item.position.lon,
+            name: item.poi?.name || 'Unnamed facility', brand: item.poi?.brands?.map(brand => brand.name).join(' ') || '',
+            address: item.address?.freeformAddress || ''}];
+        });
+        return json({items, total: data.summary?.totalResults ?? items.length,
+          offset: data.summary?.offset ?? Number(upstream.searchParams.get('ofs'))});
+      }
+      if (bucket === 'search' || bucket === 'places') {
+        return json(data.results.flatMap(item => {
+          const address = item.address?.freeformAddress;
+          const label = item.poi?.name ? [item.poi.name, address].filter(Boolean).join(', ') : address;
+          if (!label || !Number.isFinite(item.position?.lat) || !Number.isFinite(item.position?.lon)) return [];
+          return [{lat: item.position.lat, lon: item.position.lon, display_name: label, type: item.type, ...(Number.isFinite(item.dist) ? {distance: item.dist} : {})}];
+        }));
+      }
+      if (bucket === 'reverse') {
+        const result = data.addresses?.[0];
+        const [lat, lon] = (result?.position || '').split(',').filter(x => x.trim()).map(Number);
+        if (![lat, lon].every(Number.isFinite) || meters([near.lon, near.lat], [lon, lat]) > near.radius) {
+          return error('No drivable road close to this tap. Zoom in and tap again.', 404);
+        }
+        return json({lat, lon, label: result.address?.streetName || 'Road waypoint'});
+      }
+      const route = normalizeRoute(data);
+      return route ? json(route) : error('No road route found. Try different route points.', 404);
+    } catch (fault) {
+      outcome = 'network failure';
+      throw fault;
+    } finally {
+      if (outcome !== undefined) {
+        try { await recordOutbound(bucket, client, outcome); } catch {}
+      }
     }
-    const route = normalizeRoute(data);
-    return route ? json(route) : error('No road route found. Try different route points.', 404);
   } catch (cause) {
     console.error('Route Weather provider error', {phase, bucket, name: cause?.name,
       ...(phase === 'shared quota' || phase === 'rate limiter' ? {detail: cause?.message} : {})});
